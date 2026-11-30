@@ -59,66 +59,6 @@ async function editProductionBatch(request,batch,reverse=false,onSaved,card) {
     dialog.appendChild(form);document.body.appendChild(dialog);dialog.showModal();
 }
 
-function createLegacyReview() {
-    const section=document.createElement('details');section.className='weighing-task-entry';
-    const summary=document.createElement('summary');summary.textContent='Review older records without stock links';section.appendChild(summary);
-    let loaded=false;
-    section.addEventListener('toggle',async()=>{
-        if(!section.open||loaded)return;loaded=true;
-        const list=document.createElement('div');list.className='weighing-task-group';section.appendChild(list);
-        try {
-            const response=await fetch('/api/legacy-links');const records=await response.json();
-            if(!response.ok)throw new Error(records.err);
-            summary.textContent='Older records needing stock links ('+records.length+')';
-            let shown=0;
-            const more=document.createElement('button');more.type='button';more.textContent='Show more records';
-            function appendMore(){
-                records.slice(shown,shown+20).forEach(record=>{
-                    const card=document.createElement('details');card.className='weighing-task-card';
-                    const label=document.createElement('summary');label.textContent=record.kind+' · '+formatDate(record.day)+' · reference '+record.id;card.appendChild(label);
-                    let reviewed=false;
-                    card.addEventListener('toggle',async()=>{
-                        if(!card.open||reviewed)return;reviewed=true;
-                        try {
-                            const response=await fetch('/api/legacy-links/'+record.kind+'/'+record.id);const proposal=await response.json();
-                            if(!response.ok)throw new Error(proposal.err);
-                            const form=document.createElement('form');form.className='weighing-task-form';
-                            let complete=true;
-                            proposal.options.forEach(option=>{
-                                if(!option.required&&!option.matches.length)return;
-                                const field=document.createElement('label');field.textContent=option.part+' · received '+option.received+' / issued '+option.issued;
-                                const select=document.createElement('select');select.name=option.part;select.required=option.required;
-                                const empty=document.createElement('option');empty.value='';empty.textContent=option.matches.length?'Choose the original stock entry':'No exact match — manual review needed';select.appendChild(empty);
-                                option.matches.forEach(match=>{
-                                    const choice=document.createElement('option');choice.value=match.count_id;
-                                    choice.textContent=match.name+' · stock reference '+match.count_id+' · '+new Date(match.created_at).toLocaleString();select.appendChild(choice);
-                                });
-                                if(option.required&&!option.matches.length)complete=false;
-                                field.appendChild(select);form.appendChild(field);
-                            });
-                            const notice=document.createElement('p');notice.className='weighing-task-guidance';
-                            notice.textContent=complete?'Confirm these are the original entries using your delivery notes or scale tickets. Linking will not change quantities.':'Some quantities have no exact match. Leave this record for manual reconciliation; no stock will be guessed.';
-                            const save=document.createElement('button');save.type='submit';save.textContent='Confirm Stock Links';save.disabled=!complete;form.append(notice,save);
-                            form.onsubmit=async(event)=>{
-                                event.preventDefault();if(!confirm('Confirm you have checked these stock entries against the original record?'))return;save.disabled=true;
-                                try {
-                                    const response=await fetch('/api/legacy-links/'+record.kind+'/'+record.id,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({movements:Object.fromEntries(new FormData(form))})});
-                                    const result=await response.json();notice.textContent=result.message||result.err;if(response.ok){form.remove();label.textContent+=' · Linked';}
-                                }catch(error){notice.textContent='Could not save links.';}finally{save.disabled=false;}
-                            };
-                            card.appendChild(form);
-                        }catch(error){const message=document.createElement('p');message.textContent=error.message;card.appendChild(message);reviewed=false;}
-                    });
-                    list.appendChild(card);
-                });
-                shown+=20;more.hidden=shown>=records.length;
-            }
-            more.onclick=appendMore;appendMore();section.appendChild(more);
-        } catch(error){list.textContent=error.message;loaded=false;}
-    });
-    return section;
-}
-
 // Builds one Storekeeper card for an activity already authorised by the Manager.
 function createProductionHistory(entries, request, onSaved) {
     const history=document.createElement('details');
@@ -144,7 +84,7 @@ function createProductionHistory(entries, request, onSaved) {
             if(Number(value)>0){const amount=document.createElement('span');amount.textContent=label+' '+formatNumber(value)+' kg';amounts.appendChild(amount);}
         });
         row.append(copy,amounts);
-        if(request&&document.documentElement.dataset.userRole==='admin'&&request.status==='Awaiting Storekeeper'&&!batch.voided){
+        if(request&&['admin','storekeeper'].includes(document.documentElement.dataset.userRole)&&request.status==='Awaiting Storekeeper'&&!batch.voided){
             const actions=document.createElement('div');actions.className='activity-controls';
             [['Correct entry',false],['Reverse entry',true]].forEach(([label,reverse])=>{
                 const button=document.createElement('button');button.type='button';button.className=reverse?'reverse-entry-button':'weighing-task-secondary';button.textContent=label;button.onclick=()=>editProductionBatch(request,batch,reverse,onSaved,button.closest('.weighing-task-card'));actions.appendChild(button);
@@ -157,7 +97,7 @@ function createProductionHistory(entries, request, onSaved) {
 }
 
 // Lists kernel returned to store from a production day. The Director can remove a return entered by mistake
-// (it stays in Stock Change History); onChanged reloads whichever page shows the card.
+// (it stays in the Activity Log); onChanged reloads whichever page shows the card.
 function createKernelReturnsNote(record,onChanged) {
     const returns=record.kernel_returns||[];
     if(!returns.length) return document.createDocumentFragment();
@@ -173,7 +113,7 @@ function createKernelReturnsNote(record,onChanged) {
         if(document.documentElement.dataset.userRole==='admin') {
             const remove=document.createElement('button');remove.type='button';remove.className='reverse-entry-button';remove.textContent='Remove return';
             remove.onclick=async()=>{
-                if(!confirm('Remove this '+formatNumber(row.quantity)+' kg kernel return? The kernel goes back to being counted as issued to this production day. The removal is kept in Stock Change History.'))return;
+                if(!confirm('Remove this '+formatNumber(row.quantity)+' kg kernel return? The kernel goes back to being counted as issued to this production day. The removal is kept in the Activity Log.'))return;
                 remove.disabled=true;
                 try {
                     const response=await fetch('/api/correction_delete',{method:'DELETE',headers:{'content-type':'application/json'},
@@ -383,9 +323,8 @@ function createWeighingTaskCard(request) {
 
     if(request.request_type==='Production') {
         const movementInput=addInput('Date actually issued or received','movement_date',{type:'date'});
-        const now=new Date();const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
         movementInput.min=String(request.request_date).slice(0,10);
-        movementInput.value=today<movementInput.min?movementInput.min:today;
+        movementInput.value=movementInput.min;
         // Kernel issued and each product received can be entered together or one at a time.
         // Each filled quantity is saved as its own Issue Kernel or Receive Product entry.
         form.dataset.production='true';
@@ -408,7 +347,11 @@ function createWeighingTaskCard(request) {
         const movementInput=addInput(request.request_type==='Purchase'?'Date actually received':'Date actually dispatched','movement_date',{type:'date'});
         const now=new Date();const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
         movementInput.min=String(request.request_date).slice(0,10);
-        movementInput.value=today<movementInput.min?movementInput.min:today;
+        if(request.request_type==='Sale') {
+            const businessDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+            movementInput.max=businessDay;
+            movementInput.value=businessDay;
+        } else movementInput.value=today<movementInput.min?movementInput.min:today;
 		const quantityInput=addInput(request.request_type==='Purchase'?
 			'Quantity received ('+inventoryUnit(request.item)+')':
 			'Quantity issued ('+inventoryUnit(request.item)+')','quantity',{ min:0.01 });
@@ -486,7 +429,7 @@ function createFinishedProductionHistory(){
     const history=document.createElement('details');history.className='finished-production-history';
     const summary=document.createElement('summary');summary.textContent='Finished production days';
     const help=document.createElement('p');help.className='finished-production-help';help.textContent='Open to view finished days. The newest 10 are loaded first.';
-    const message=document.createElement('p');message.setAttribute('role','status');
+    const message=document.createElement('p');message.setAttribute('role','status');message.dataset.quiet='';
     const list=document.createElement('div');list.className='weighing-task-group finished-production-list';
     const more=document.createElement('button');more.type='button';more.className='finished-production-more';more.textContent='Load more';more.hidden=true;
     history.append(summary,help,message,list,more);
@@ -573,7 +516,7 @@ async function loadWeighingTasks(options) {
             more.hidden=visible>=filtered.length;
         }
         search.oninput=type.onchange=()=>{view.query=search.value;view.type=type.value;visible=view.visible=10;render();};more.onclick=()=>{visible=view.visible=visible+10;render();};render();
-        if(document.documentElement.dataset.userRole==='admin'){fragment.append(createFinishedProductionHistory(),createLegacyReview());}
+        if(document.documentElement.dataset.userRole==='admin'){fragment.append(createFinishedProductionHistory());}
         const scroll=window.scrollY;
         weighingTaskList.replaceChildren(fragment);
         if(quiet)window.scrollTo(0,scroll);

@@ -1166,6 +1166,16 @@ p {
 .notice-error strong {
     color:#a1332b;
 }
+.notice-warning {
+    border-color:#f0dcb4;
+    background:#fdf7ec;
+}
+.notice-warning>.ui-icon {
+    background:#b45309;
+}
+.notice-warning strong,.notice-warning p {
+    color:#8a5a12;
+}
 .notice-info>.ui-icon {
     background:#547767;
 }
@@ -2151,7 +2161,7 @@ body:has(.portal) {
 .pending-work-job>summary strong,.pending-work-job>summary small {display:block;overflow-wrap:anywhere;}
 .pending-work-job>summary strong {color:#000;font-size:15px;}
 .pending-work-job>summary small {margin-top:5px;color:#607167;font-size:12px;}
-.pending-work-stage {max-width:40%;font-size:12px;color:#215c3c;background:#edf6ef;padding:7px 9px;border-radius:8px;}
+.pending-work-stage {max-width:40%;font-size:12px;color:#5c4700;background:#ffe98a;padding:7px 9px;border-radius:8px;}
 .pending-work-job>summary::after {content:'';width:8px;height:8px;flex:0 0 8px;border-right:2px solid #315d42;border-bottom:2px solid #315d42;transform:rotate(45deg);margin:0 3px;}
 .pending-work-job[open]>summary::after {transform:rotate(225deg);}
 .pending-work-body {padding:0 12px 12px;}
@@ -2188,3 +2198,12 @@ body:has(.portal) {
 .kernel-returns-note p{margin:4px 0}
 .kernel-returns-title{font-weight:600;color:#235538}
 .kernel-return-line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+#company-form:not(.is-editing) :is(.company-logo-control,#remove-company-logo),
+#company-form:not(.is-editing) .company-information-group :is(input,textarea),
+#company-form.is-editing .company-read-value {display:none}
+#company-details .company-information-group label,
+#company-details .company-read-value {min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Profit summary: salaries missing because payroll is not prepared. */
+.payroll-missing-note{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:#ffe98a;color:#5c4700;font-size:13px;font-weight:600;overflow-wrap:anywhere}

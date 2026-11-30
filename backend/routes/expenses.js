@@ -2,7 +2,7 @@
 // Moved from server.js unchanged; server.js mounts this router where the routes used to be.
 const {pool}=require('../db');
 const {requireRole}=require('../auth');
-const {readInventoryQuantity,readSubmissionKey,validExpense,expenseSpreading}=require('../record-rules');
+const {readInventoryQuantity,readSubmissionKey,validExpense,expenseSpreading,futurePayment,FUTURE_PAYMENT}=require('../record-rules');
 const router=require('express').Router();
 
 // Handles GET /api/expenses requests.
@@ -33,6 +33,7 @@ router.post("/api/expenses",requireRole(['admin','manager']),async function(req,
 			err: "Check your inputs and try again"
 		});
 	}
+	if(futurePayment(expense.expense_date)) return res.status(400).json({ err: FUTURE_PAYMENT });
 	// Only the Director adds prepaid costs (rent, insurance spread over several months) and start-up costs.
 	const spreading=expenseSpreading(expense);
 	if(req.session.role!=='admin'&&((spreading.spread??1)>1||(spreading.startup??0)>0)) {

@@ -1,3 +1,4 @@
+const {futureAuthorisation}=require('./record-rules');
 const {lockStock,stockFloor,protectStock}=require('./stock-safety');
 const {checkKernelReturn,refreshKernelReturns}=require('./kernel-returns');
 // Keep corrections to a business record and its generated movements atomic.
@@ -83,6 +84,7 @@ async function correctRecord(pool,kind,record,operation,userId=null) {
             const price=quantity(record[config.price]);
             if(amount<=0) fail(400,'Quantity must be greater than zero');
             if(!/^\d{4}-\d{2}-\d{2}$/.test(record[config.date]||'')) fail(400,'Enter a valid record date');
+            if(kind==='sales'&&futureAuthorisation(record.sales_date)) fail(400,'The dispatch date cannot be in the future.');
             if(kind==='sales'&&Number(paid)>0) {
                 if(Number(record.customer_id)!==original.customer_id) fail(409,'A sale with recorded payments cannot be moved to another customer');
                 const tooSmall=await client.query('SELECT invoice_amount($1::numeric,$2::numeric) < $3::numeric AS invalid',[amount,price,paid]);

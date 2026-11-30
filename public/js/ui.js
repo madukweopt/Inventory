@@ -115,6 +115,8 @@
             subtree: true
         });
     function messageType(text) {
+        // A returned buyer's weight is neither a success nor an error: it waits for a correction.
+        if (/returned the buyer’s weight|buyer’s weight returned/i.test(text)) return 'warning';
         if (
             /could not|cannot|failed|failure|invalid|error|problem|denied|insufficient|shortage|unauthori[sz]ed|not authori[sz]ed|not saved|not found|not allowed|must |required|check your|enter a|exceeds|greater than|less than/i.test(
                 text
@@ -129,11 +131,6 @@
             return 'success';
         return 'info';
     }
-    const stack = document.createElement('div');
-    stack.className = 'notice-stack';
-    stack.setAttribute('aria-live', 'polite');
-    document.body.appendChild(stack);
-    // A second stack at the top of the screen, for messages that should appear above the page (options.position 'top').
     const topStack = document.createElement('div');
     topStack.className = 'notice-stack notice-stack-top';
     topStack.setAttribute('aria-live', 'polite');
@@ -148,7 +145,7 @@
         notice.setAttribute('role', type === 'error' ? 'alert' : 'status');
         const content = document.createElement('div');
         const heading = document.createElement('strong');
-        heading.textContent = type === 'success' ? 'Success' : type === 'error' ? 'Please check' : 'Information';
+        heading.textContent = type === 'success' ? 'Success' : type === 'error' ? 'Please check' : type === 'warning' ? 'Returned for correction' : 'Information';
         const body = document.createElement('p');
         body.textContent = text;
         content.append(heading, body);
@@ -164,8 +161,19 @@
             if (latest === entry) latest = null;
         }
         close.onclick = dismiss;
-        notice.append(icon(type === 'success' ? 'check' : type === 'error' ? 'alert' : 'info'), content, close);
-        const target = options.position === 'top' ? topStack : stack;
+        notice.append(icon(type === 'success' ? 'check' : type === 'error' || type === 'warning' ? 'alert' : 'info'), content, close);
+        const dialog=document.querySelector('dialog:modal');
+        let target=topStack;
+        if(dialog) {
+            target=dialog.querySelector('.notice-stack');
+            if(!target) {
+                target=document.createElement('div');
+                target.className='notice-stack notice-stack-top';
+                dialog.appendChild(target);
+                // A dialog that closes right after a message hands it to the page, so the message is not lost.
+                dialog.addEventListener('close',()=>{topStack.append(...target.children);target.remove();},{once:true});
+            }
+        }
         target.appendChild(notice);
         while (target.children.length > 3) target.firstElementChild.remove();
         setTimeout(dismiss, type === 'error' ? 10000 : 6500);
@@ -184,16 +192,23 @@
         if (flash && Date.now() - flash.time < 15000) notify(flash.text, { type: flash.type });
     } catch (error) {}
     const statuses =
-        '[role="status"], .price-message, #sales-price-message, .user-account-message, .switch-account-message, .finance-dialog-message, .payroll-message';
-    function styleStatus(element) {
+        '[role="status"], .price-message, #sales-price-message, .user-account-message, .switch-account-message, .finance-dialog-message, .payroll-message, .sale-document-message';
+    function styleStatus(element, announce=false) {
         if (element.closest('.notice-stack')) return;
         const text = element.textContent.trim();
         element.classList.add('status-message');
         element.classList.toggle('status-empty', !text);
         element.dataset.messageType = element.classList.contains('error') ? 'error' : messageType(text);
         element.setAttribute('aria-atomic', 'true');
+        const type=element.dataset.messageType;
+        const actionMessage=element.matches('.weighing-tasks-message,.finance-dialog-message,.sale-document-message,.switch-account-message,.user-account-message,.price-message,#delivery-note-message,dialog [role="status"]');
+        const isProgress=/^(saving|loading|working on)\b/i.test(text);
+        // data-quiet marks a running count or note, not the result of an action; only its errors pop up.
+        const quiet='quiet' in element.dataset && type!=='error';
+        if(announce && text && !isProgress && !quiet && (actionMessage||type!=='info') && element.getClientRects().length &&
+            !(latest?.text===text && Date.now()-latest.time<1000)) notify(text,{type});
     }
-    document.querySelectorAll(statuses).forEach(styleStatus);
+    document.querySelectorAll(statuses).forEach(element=>styleStatus(element));
     new MutationObserver(records => {
         const elements = new Set();
         for (const record of records) {
@@ -206,7 +221,7 @@
                     node.querySelectorAll(statuses).forEach(e => elements.add(e));
                 }
         }
-        elements.forEach(styleStatus);
+        elements.forEach(element=>styleStatus(element,true));
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
     if (document.querySelector('.main-menu')) {
         const header = document.createElement('header');

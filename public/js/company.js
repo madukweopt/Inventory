@@ -33,7 +33,15 @@ function populateCompanyForm(company) {
 	];
 	// Copies each stored value into its matching company form control.
 	fieldNames.forEach((fieldName) => {
-		companyForm.elements[fieldName].value=company[fieldName]||'';
+		const field=companyForm.elements[fieldName];
+        field.value=company[fieldName]||'';
+        let value=field.parentElement.querySelector('.company-read-value');
+        if(!value) {
+            value=document.createElement('strong');
+            value.className='company-read-value';
+            field.after(value);
+        }
+        value.textContent=field.value||'—';
 	});
 	removeCompanyLogoValue.value='false';
 	companyLogoInput.value='';

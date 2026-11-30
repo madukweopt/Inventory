@@ -328,3 +328,25 @@
         #sale-document :is(.sale-document-actions button,.sale-doc-tabs button,.sale-payment-row button,.sale-document-heading>a):active{transform:none}
     }
 }
+
+.sale-print-back {display:block;margin:12px auto}
+#sale-document.sale-print-preview {display:block;width:min(186mm,100%);margin:0 auto;padding:0;background:white}
+/* The print window shows the printed parts, so fitting to one page measures what is really printed. */
+#sale-document.sale-print-preview .doc-print-only {display:revert!important}
+#sale-document.sale-print-preview .doc-screen-only {display:none!important}
+#sale-document.sale-print-preview .sale-doc-signoff {display:grid!important}
+@media print {
+    .sale-print-back {display:none!important}
+    /* The whole page uses this paper: setting it on one section makes the browser start a second sheet. */
+    html:has(#sale-document.show),html:has(.sale-print-preview) {page:sale-paper}
+    @page sale-paper {size:A4 portrait;margin:10mm}
+    html:has(#sale-document.show),body:has(#sale-document.show),
+    html:has(.sale-print-preview),body:has(.sale-print-preview) {height:auto!important;min-height:0!important;margin:0!important;padding:0!important}
+    #sale-document .sale-print-area {gap:6px;padding:8px 12px 18px;font-size:10pt;line-height:1.25;overflow-wrap:anywhere}
+    #sale-document .sale-print-area::after {height:12px}
+    #sale-document .sale-doc-logo {max-width:64px}
+    #sale-document .sale-print-title h1 {font-size:20pt;padding:8px 14px}
+    #sale-document .sale-doc-sign-line {height:20px}
+    #sale-document .sale-doc-terms ul {margin:0}
+    #sale-document .sale-print-area:has(.sale-statement-list) {break-inside:auto}
+}

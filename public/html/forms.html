@@ -65,7 +65,6 @@
 
                 <div class="submenu-two">
                     <a href="/forms.html#inventory-data">Inventory Data </a>
-                    <a href="/forms.html#stock-history">Stock Change History</a>
                     <a href="/forms.html#activity-log">Activity Log</a>
                     <a href="/forms.html#purchases-data">Purchases Data </a>
                     <a href="/forms.html#sales-data">Sales Data </a>
@@ -698,21 +697,6 @@
                 </div>
                 <div id="activity-log-list" class="activity-log-list" aria-live="polite"></div>
                 <button type="button" id="activity-log-more" hidden>Load more</button>
-            </section>
-
-            <section class="card" id="stock-history">
-                <h2>Stock Change History</h2>
-                <p class="form-description">Every manual stock change, and every edit or deletion of one, with who made it and when. Nothing here can be changed.</p>
-                <label class="stock-history-filter">Show
-                    <select id="stock-history-filter">
-                        <option value="">All changes</option>
-                        <option value="Created">Created</option>
-                        <option value="Edited">Edited</option>
-                        <option value="Deleted">Deleted</option>
-                    </select>
-                </label>
-                <div id="stock-history-list" class="stock-history-list" aria-live="polite"></div>
-                <button type="button" id="stock-history-more" hidden>Load more</button>
             </section>
 
             <section class="card" id="inventory-data">
@@ -1480,7 +1464,6 @@
         <script src="/js/consumable-usage.js"></script>
         <script src="/js/delivery-notes.js"></script>
         <script src="/js/partners.js"></script>
-        <script src="/js/stock-history.js"></script>
         <script src="/js/activity-log.js"></script>
         <script src="/js/price-guide.js"></script>
         <script src="/js/data-pages.js"></script>

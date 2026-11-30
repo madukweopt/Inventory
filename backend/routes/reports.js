@@ -213,7 +213,7 @@ router.get("/api/dashboard",requireRole(['admin','manager','storekeeper']),async
 });
 
 // Handles GET /api/dashboard_period requests.
-router.get("/api/dashboard_period",requireRole(['admin','manager']),async function(req,res) {
+router.get("/api/dashboard_period",requireRole(['admin','manager','storekeeper']),async function(req,res) {
 	try {
 		const selectedDate=req.query.date;
 		const datesql=selectedDate? "$1::date":"CURRENT_DATE";
@@ -410,6 +410,23 @@ router.get("/api/dashboard_period",requireRole(['admin','manager']),async functi
 			rawPayroll.rows.map(row => [row.period,Number(row.payroll_cost)||0])
 		);
 
+		// Months in each period with salaries due but payroll not prepared for everyone: those salaries count as zero in profit.
+		const payrollMissing=req.session.role!=='admin'?[]:(await pool.query(
+			`SELECT periods.period,to_char(months.month,'YYYY-MM') AS month,COUNT(*)::int AS due,COUNT(p.payroll_id)::int AS prepared
+			FROM (VALUES ('day'),('week'),('month')) AS periods(period)
+			CROSS JOIN LATERAL (
+				SELECT DISTINCT date_trunc('month',d)::date AS month FROM generate_series(
+					CASE WHEN periods.period='week' THEN date_trunc('week',${datesql}) ELSE date_trunc('day',${datesql}) END,
+					CASE WHEN periods.period='week' THEN date_trunc('week',${datesql})+INTERVAL '6 days' ELSE date_trunc('day',${datesql}) END,
+					INTERVAL '1 day') AS d
+			) AS months
+			JOIN employees e ON e.start_date<months.month+INTERVAL '1 month' AND expected_payroll_salary(e.employee_id,months.month)>0
+			LEFT JOIN payroll p ON p.employee_id=e.employee_id AND p.payroll_month=months.month
+			GROUP BY periods.period,months.month HAVING COUNT(p.payroll_id)<COUNT(*)
+			ORDER BY months.month`,
+			param
+		)).rows;
+
 		const output={};
 
 		// Processes each entry in the collection.
@@ -519,6 +536,7 @@ router.get("/api/dashboard_period",requireRole(['admin','manager']),async functi
 				pkoGrossProfit+pkcGrossProfit+sludgeGrossProfit-
 				shortfallCost-stockLossCost-periodExpenses-periodPayroll-lossCost;
 			output[period].total_net_profit=totalNetProfit;
+			output[period].payroll_missing=payrollMissing.filter(row => row.period===period).map(({month,due,prepared}) => ({month,due,prepared}));
 		}
 		res.status(200).json(output);
 	} catch(error) {

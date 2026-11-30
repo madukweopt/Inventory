@@ -156,7 +156,7 @@ if(dateInput) {
 	// Loads and displays period production.
 	async function showPeriodProduction(period) {
 		const user=await window.currentUserPromise;
-		if(!user||user.role==='storekeeper') return;
+		if(!user) return;
 		const selectedDate=dateInput.value;
 		const current=startPanel('production',selectedDate);
 		const periods=await loadPeriods(selectedDate);
@@ -370,7 +370,16 @@ if(dateInput) {
                 summaryPanel=document.createElement('section');summaryPanel.id='profit-summary-panel';summaryPanel.className='panel';summaryPanel.setAttribute('aria-label','Profit summary');
                 document.querySelector('#profit-panel').after(summaryPanel);
             }
-            summaryPanel.replaceChildren(summary);
+            // Salaries count as zero until payroll is prepared, so the profit says when they are missing.
+            const payrollNotes=(profit.payroll_missing||[]).map(row=>{
+                const note=document.createElement('p');note.className='payroll-missing-note';
+                const month=new Date(row.month+'-01T00:00:00').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+                note.textContent=row.prepared===0?
+                    'Payroll for '+month+' is not prepared yet. Net profit does not include that month’s salaries.':
+                    'Payroll for '+month+' is prepared for '+row.prepared+' of '+row.due+' employees. Net profit does not include the other salaries.';
+                return note;
+            });
+            summaryPanel.replaceChildren(...payrollNotes,summary);
 			if(profitCaption) {
 				profitCaption.textContent=
 					new Date(selectedDate+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})+' · '+period.charAt(0).toUpperCase()+period.slice(1)+(profit.costing_provisional?' · Estimated':'');
@@ -426,9 +435,7 @@ if(dateInput) {
 		weekBtn.classList.add("active");
 		dayBtn.classList.remove("active");
 		monthBtn.classList.remove("active");
-		stockPanel.style.display=
-			document.documentElement.dataset.userRole==='storekeeper'?
-				"block":"none";
+		stockPanel.style.display="none";
 	});
 
 	const monthBtn=document.querySelector(".month-button");
@@ -441,16 +448,14 @@ if(dateInput) {
 		monthBtn.classList.add("active");
 		dayBtn.classList.remove("active");
 		weekBtn.classList.remove("active");
-		stockPanel.style.display=
-			document.documentElement.dataset.userRole==='storekeeper'?
-				"block":"none";
+		stockPanel.style.display="none";
 	});
 
 	// Loads and displays period sales.
 	async function showPeriodSales(period) {
 		try {
 			const user=await window.currentUserPromise;
-			if(!user||user.role==='storekeeper') return;
+			if(!user) return;
 			const selectedDate=dateInput.value;
 			const current=startPanel('sales',selectedDate);
 			const sales=await loadPeriods(selectedDate);

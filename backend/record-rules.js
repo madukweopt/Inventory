@@ -60,4 +60,10 @@ function futureAuthorisation(date) {
 	return /^\d{4}-\d{2}-\d{2}$/.test(String(date||''))&&String(date)>lagosToday();
 }
 
-module.exports={readInventoryQuantity,readSubmissionKey,stockAdjustmentReasons,validExpense,expenseSpreading,lagosToday,futureAuthorisation};
+// Money is dated on the day it was paid or received, never later than today.
+const FUTURE_PAYMENT='The payment date cannot be in the future. Enter the day the money was paid.';
+function futurePayment(date) {
+	return futureAuthorisation(String(date||'').slice(0,10));
+}
+
+module.exports={FUTURE_PAYMENT,futurePayment,readInventoryQuantity,readSubmissionKey,stockAdjustmentReasons,validExpense,expenseSpreading,lagosToday,futureAuthorisation};

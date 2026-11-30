@@ -18,6 +18,18 @@
         if([...select.options].some(option=>option.value===chosen))select.value=chosen;
     }
 
+    const amount=(value,item)=>formatNumber(Number(value)||0)+' '+(typeof inventoryUnit==='function'?inventoryUnit(item):'kg');
+    // Says what one saved version of the change did, in the same words as the form.
+    function describe(values,item){
+        const received=Number(values.received)||0,issued=Number(values.issued)||0;
+        let change;
+        if(received>0&&issued>0){const net=received-issued;change='Received '+amount(received,item)+' and issued '+amount(issued,item)+' (net '+(net>=0?'+':'−')+amount(Math.abs(net),item)+')';}
+        else change=(received>0?'Add ':'Remove ')+amount(received||issued,item);
+        const parts=[change,item||'Unknown item'];
+        if(values.daily_usage)parts.push('Daily usage');else parts.push(values.adjustment_reason||'No reason');
+        parts.push('dated '+formatDate(values.count_date));
+        return parts.join(' · ');
+    }
     function entry(row){
         const item=el('article',undefined,'activity-log-item');
         const when=new Date(row.occurred_at);
@@ -30,6 +42,21 @@
         if(row.acting_user_id&&row.acting_user_id!==row.user_id)who.append(el('span','using '+(row.acting_username||'another')+'’s account','activity-log-switched'));
         const record=el('p',row.record_type+(row.record_id?' #'+row.record_id:''),'activity-log-record');
         item.append(head,who,record);
+        // The linked record's own figures, as they stand now.
+        if(row.production_weight_change) {
+            const labels={kernel_used:'Kernel issued',pko_produced:'PKO received',pkc_produced:'PKC received',sludge_produced:'Sludge received'};
+            for(const [key,label] of Object.entries(labels)) {
+                const weights=row.production_weight_change[key];
+                if(!weights||(!weights.before&&!weights.after))continue;
+                item.append(el('p',label+' · Before: '+formatNumber(weights.before)+' kg · After: '+formatNumber(weights.after)+' kg'));
+            }
+        } else if(row.detail)item.append(el('p','Record now · '+row.detail,'activity-log-record'));
+        if(row.effective_date)item.append(el('p','Record date · '+formatDate(row.effective_date),'activity-log-record'));
+        else if(row.linked_date)item.append(el('p','Linked record date · '+formatDate(row.linked_date),'activity-log-record'));
+        if(row.request_id)item.append(el('p',row.request_type+' authorisation #'+row.request_id,'activity-log-record'));
+        if(row.before_values)item.append(el('p','Before · '+describe(row.before_values,row.before_item)));
+        if(row.after_values)item.append(el('p','After · '+describe(row.after_values,row.after_item)));
+        if(row.backfilled)item.append(el('small','Reconstructed from the saved stock entry. Earlier edits were not recorded.'));
         return item;
     }
 

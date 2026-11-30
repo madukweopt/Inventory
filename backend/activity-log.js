@@ -28,7 +28,8 @@ const ROUTES=[
     ['POST',/^\/api\/sales\/(\d+)\/payments\/(\d+)\/reverse$/,'Payment','Reversed a payment','path2'],
     ['POST',/^\/api\/delivery-notes\/(\d+)\/driver$/,'Delivery note','Recorded the driver’s signature','path'],
     ['POST',/^\/api\/delivery-notes\/(\d+)\/buyer$/,'Delivery note','Confirmed the buyer’s weighing','path'],
-    ['POST',/^\/api\/delivery-notes\/(\d+)\/approve$/,'Delivery note','Approved a weight difference','path'],
+    ['POST',/^\/api\/delivery-notes\/(\d+)\/approve$/,'Delivery note','Approved the buyer’s weight','path'],
+    ['POST',/^\/api\/delivery-notes\/(\d+)\/return$/,'Delivery note','Returned the buyer’s weight for correction','path'],
     ['POST',/^\/api\/stock_counts$/,'Stock change','Recorded a stock change','json:count_id'],
     ['POST',/^\/api\/consumable-usage$/,'Daily usage','Recorded daily usage','json:count_id'],
     ['POST',/^\/api\/consumable-checks\/none$/,'Daily usage','Confirmed no usage today',null],
@@ -95,12 +96,61 @@ function describe(method,path,body,json) {
 const {AsyncLocalStorage}=require('node:async_hooks');
 const confirmed=action=>('Confirmed already recorded: '+action.charAt(0).toLowerCase()+action.slice(1)).slice(0,200);
 const requestLog=new AsyncLocalStorage();
-const INSERT_LOG=`INSERT INTO activity_log(user_id,acting_user_id,username,acting_username,action,record_type,record_id,method,path)
-    VALUES($1,$2,(SELECT username FROM users WHERE user_id=$1),(SELECT username FROM users WHERE user_id=$2),$3,$4,$5,$6,$7) RETURNING log_id`;
-// Writes one entry; db is the pool or a client inside the caller's transaction.
-function writeActivity(db,{userId,actingId,action,type,id,method,path}) {
-    return db.query(INSERT_LOG,[userId,actingId||userId,action,type,id,method,String(path).slice(0,300)]);
+const INSERT_LOG=`INSERT INTO activity_log(user_id,acting_user_id,username,acting_username,action,record_type,record_id,method,path,production_weight_change,effective_date)
+    VALUES($1,$2,(SELECT username FROM users WHERE user_id=$1),(SELECT username FROM users WHERE user_id=$2),$3,$4,$5,$6,$7,$9::jsonb,COALESCE($8::date,
+        (SELECT COALESCE(b.movement_date,w.request_date) FROM weighing_requests w
+         LEFT JOIN production_batches b ON b.request_id=w.request_id AND b.batch_id::text=split_part($7,'/',6)
+         WHERE split_part($7,'/',3)='weighing-requests' AND w.request_id::text=split_part($7,'/',4)),
+        (SELECT payment_date FROM sale_payments WHERE $4='Payment' AND payment_id::text=$5),
+        (SELECT payment_date FROM partner_payments WHERE $4='Partner payment' AND payment_id::text=$5),
+        (SELECT sales_date FROM sales WHERE $4='Delivery note' AND sales_id::text=$5),
+        (SELECT purchase_date FROM purchases WHERE $4='Kernel sample test' AND purchase_id::text=split_part($7,'/',4)))) RETURNING log_id`;
+// Use the date field for the operation that was actually performed.
+const dateFields={
+    'Stock change':'count_date','Daily usage':'usage_date','Sale':'sales_date','Purchase':'purchase_date',
+    'Production':'production_date','Expense':'expense_date','Payment':'payment_date','Price':'effective_date',
+    'Partner payment':'payment_date','Partner job':'job_date','Capital asset':'acquired_date','Salary':'effective_date',
+    'Employee':'effective_date','Payroll':'payment_date'
+};
+function effectiveDate(body,entry,path) {
+    const record=body?.record||body||{};
+    let field=dateFields[entry.type];
+    if(path.endsWith('/complete')) field='movement_date';
+    else if(path==='/api/consumable-checks/none') field='check_date';
+    else if(path.startsWith('/api/weighing-requests/')) return null;
+    const date=record[field];
+    if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')) return null;
+    const parsed=new Date(date+'T00:00:00Z');
+    return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date?date:null;
 }
+// Writes one entry in the caller's transaction when one is open.
+function writeActivity(db,{userId,actingId,action,type,id,method,path,date=null}) {
+    return db.query(INSERT_LOG,[userId,actingId||userId,action,type,id,method,String(path).slice(0,300),date,null]);
+}
+
+// Says what the entry is about, from the record as it stands now: who, which item, how much.
+const number=value=>`rtrim(rtrim(to_char(${value},'FM999,999,999,999,999,990.00'),'0'),'.')`;
+const kilos=(label,value)=>`CASE WHEN ${value}>0 THEN '${label} '||${number(value)}||' kg' END`;
+const DETAIL=`CASE
+    WHEN batch.batch_id IS NOT NULL THEN concat_ws(' · ',${kilos('Kernel issued','batch.kernel_used')},${kilos('PKO received','batch.pko_produced')},
+        ${kilos('PKC received','batch.pkc_produced')},${kilos('Sludge received','batch.sludge_produced')},CASE WHEN batch.voided THEN 'reversed' END)
+    WHEN job.request_type='Production' THEN NULLIF(concat_ws(' · ',${kilos('Kernel','job.kernel_used')},${kilos('PKO','job.pko_produced')},${kilos('PKC','job.pkc_produced')},${kilos('Sludge','job.sludge_produced')}),'')
+    WHEN job.request_id IS NOT NULL THEN concat_ws(' · ',(SELECT name FROM customers WHERE customer_id=job.customer_id),(SELECT name FROM suppliers WHERE supplier_id=job.supplier_id),
+        (SELECT name FROM items WHERE item_id=job.item_id),CASE WHEN job.ordered_quantity IS NOT NULL THEN 'ordered '||${number('job.ordered_quantity')} END,
+        CASE WHEN job.quantity IS NOT NULL THEN 'weighed '||${number('job.quantity')} END)
+    WHEN pay.payment_id IS NOT NULL THEN concat_ws(' · ','₦'||${number('pay.amount')},pay.payment_method,pay.receipt_number,
+        (SELECT c.name FROM sales s JOIN customers c USING(customer_id) WHERE s.sales_id=pay.sales_id))
+    WHEN l.record_type='Partner payment' THEN (SELECT concat_ws(' · ','₦'||${number('p.amount')},p.payment_method,sp.name) FROM partner_payments p JOIN partner_jobs j USING(job_id) JOIN service_partners sp USING(partner_id) WHERE p.payment_id::text=l.record_id)
+    WHEN expense.expense_id IS NOT NULL THEN concat_ws(' · ',expense.category,expense.description,'₦'||${number('expense.amount_spent')})
+    WHEN sale.sales_id IS NOT NULL THEN concat_ws(' · ',(SELECT name FROM customers WHERE customer_id=sale.customer_id),(SELECT name FROM items WHERE item_id=sale.item_id),${number('COALESCE(sale.factory_quantity,sale.quantity)')}||' dispatched')
+    WHEN purchase.purchase_id IS NOT NULL THEN concat_ws(' · ',(SELECT name FROM suppliers WHERE supplier_id=purchase.supplier_id),(SELECT name FROM items WHERE item_id=purchase.item_id),${number('purchase.quantity_supplied')})
+    WHEN stock.count_id IS NOT NULL AND l.before_values IS NULL AND l.after_values IS NULL THEN concat_ws(' · ',(SELECT name FROM items WHERE item_id=stock.item_id),
+        CASE WHEN stock.received>0 THEN 'added '||${number('stock.received')} END,CASE WHEN stock.issued>0 THEN 'removed '||${number('stock.issued')} END,stock.adjustment_reason)
+    WHEN l.record_type='Price' THEN (SELECT concat_ws(' · ',i.name,'₦'||${number('p.unit_price')}) FROM product_prices p JOIN items i USING(item_id) WHERE p.price_id::text=l.record_id)
+    WHEN l.record_type='Customer' THEN (SELECT name FROM customers WHERE customer_id::text=l.record_id)
+    WHEN l.record_type='Supplier' THEN (SELECT name FROM suppliers WHERE supplier_id::text=l.record_id)
+    WHEN l.record_type='Employee' THEN (SELECT name FROM employees WHERE employee_id::text=l.record_id)
+    WHEN l.record_type='Partner' THEN (SELECT name FROM service_partners WHERE partner_id::text=l.record_id) END`;
 
 function registerActivityLog(app,pool,requireRole) {
     // A save made in a database transaction writes its log entry in that same transaction, just before COMMIT, so the
@@ -122,7 +172,7 @@ function registerActivityLog(app,pool,requireRole) {
                 if(!context.logged&&context.userId&&!client.readOnlyTransaction&&/^\s*COMMIT\s*;?\s*$/i.test(sql||'')) {
                     const entry=describe(context.method,context.path,context.body,context.field?{[context.field]:context.savedId??context.foundId}:null);
                     if(context.field&&context.savedId==null&&context.foundId!=null) entry.action=confirmed(entry.action);
-                    return query.call(client,INSERT_LOG,[context.userId,context.actingId,entry.action,entry.type,entry.id,context.method,context.path.slice(0,300)])
+                    return query.call(client,INSERT_LOG,[context.userId,context.actingId,entry.action,entry.type,entry.id,context.method,context.path.slice(0,300),effectiveDate(context.body,entry,context.path),context.locals.productionWeightChange||null])
                         .then(result=>query.call(client,text,...rest).then(done=>{
                             Object.assign(context,{logged:true,logId:result.rows[0].log_id,loggedAction:entry.action,loggedId:entry.id});return done;}));
                 }
@@ -149,7 +199,7 @@ function registerActivityLog(app,pool,requireRole) {
         if(req.method==='POST'&&path==='/api/login') return next();
         const route=ROUTES.find(([routeMethod,pattern])=>routeMethod===req.method&&pattern.test(path));
         const field=route&&route[4]&&route[4].startsWith('json:')?route[4].slice(5):null;
-        const context={method:req.method,path,body:req.body,field,savedId:null,foundId:null,
+        const context={method:req.method,path,body:req.body,locals:res.locals,field,savedId:null,foundId:null,
             userId:req.session&&(req.session.admin_user_id||req.session.user_id)||null,actingId:req.session&&req.session.user_id||null,logged:false,logId:null};
         const sendJson=res.json.bind(res);
         let replied=false;
@@ -165,7 +215,7 @@ function registerActivityLog(app,pool,requireRole) {
             if(context.logged&&entry.action===context.loggedAction&&(entry.id==null||entry.id===context.loggedId)) return sendJson(value);
             const write=context.logged
                 ? pool.query('UPDATE activity_log SET action=$2,record_id=COALESCE($3,record_id) WHERE log_id=$1',[context.logId,entry.action,entry.id])
-                : writeActivity(pool,{userId,actingId,action:entry.action,type:entry.type,id:entry.id,method:req.method,path});
+                : writeActivity(pool,{userId,actingId,action:entry.action,type:entry.type,id:entry.id,method:req.method,path,date:effectiveDate(context.body,entry,context.path)});
             write.catch(error=>console.error('Could not write the activity log:',error.message)).finally(()=>sendJson(value));
             return res;
         };
@@ -181,8 +231,26 @@ function registerActivityLog(app,pool,requireRole) {
         try {
             const rows=(await pool.query(`SELECT l.log_id,to_char(l.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') AS occurred_at,
                     l.user_id,l.acting_user_id,COALESCE(u.username,l.username) AS username,COALESCE(a.username,l.acting_username) AS acting_username,
-                    l.action,l.record_type,l.record_id
-                FROM activity_log l
+                    l.action,l.record_type,l.record_id,to_char(l.effective_date,'YYYY-MM-DD') AS effective_date,
+                    to_char(COALESCE(batch.movement_date,job.request_date,pay.payment_date,
+                        sale.sales_date,purchase.purchase_date,expense.expense_date,stock.count_date),'YYYY-MM-DD') AS linked_date,
+                    ${DETAIL} AS detail, original.production_weight_change,
+                    job.request_type,job.request_id,l.before_values,l.after_values,l.backfilled,bi.name AS before_item,ai.name AS after_item
+                FROM activity_feed l
+                LEFT JOIN activity_log original USING(log_id)
+                LEFT JOIN weighing_requests job ON job.request_id::text=CASE
+                    WHEN split_part(original.path,'/',3)='weighing-requests' THEN split_part(original.path,'/',4)
+                    WHEN original.path IN ('/api/sales','/api/purchases','/api/production') THEN l.record_id END
+                LEFT JOIN production_batches batch ON batch.request_id=job.request_id AND (batch.batch_id::text=split_part(original.path,'/',6)
+                    -- A new entry and its log row are saved together, so they carry the same time.
+                    OR (original.path LIKE '/api/weighing-requests/%/complete' AND batch.created_at=original.occurred_at))
+                LEFT JOIN sale_payments pay ON l.record_type='Payment' AND pay.payment_id::text=l.record_id
+                LEFT JOIN sales sale ON (l.record_type='Delivery note' OR (l.record_type='Sale' AND original.path LIKE '/api/correction_%')) AND sale.sales_id::text=l.record_id
+                LEFT JOIN purchases purchase ON l.record_type='Purchase' AND original.path LIKE '/api/correction_%' AND purchase.purchase_id::text=l.record_id
+                LEFT JOIN expenses expense ON l.record_type='Expense' AND expense.expense_id::text=l.record_id
+                LEFT JOIN stock_counts stock ON l.record_type IN ('Stock change','Daily usage') AND stock.count_id::text=l.record_id
+                LEFT JOIN items bi ON bi.item_id=(l.before_values->>'item_id')::int
+                LEFT JOIN items ai ON ai.item_id=(l.after_values->>'item_id')::int
                 LEFT JOIN users u ON u.user_id=l.user_id
                 LEFT JOIN users a ON a.user_id=l.acting_user_id
                 WHERE ($1::integer IS NULL OR l.user_id=$1)
@@ -194,8 +262,8 @@ function registerActivityLog(app,pool,requireRole) {
             const result={rows:rows.slice(0,100),more:rows.length>100};
             if(offset===0) {
                 result.people=(await pool.query(`SELECT DISTINCT l.user_id,COALESCE(u.username,l.username) AS username
-                    FROM activity_log l LEFT JOIN users u ON u.user_id=l.user_id WHERE l.user_id IS NOT NULL ORDER BY 2`)).rows;
-                result.types=(await pool.query('SELECT DISTINCT record_type FROM activity_log ORDER BY 1')).rows.map(row=>row.record_type);
+                    FROM activity_feed l LEFT JOIN users u ON u.user_id=l.user_id WHERE l.user_id IS NOT NULL ORDER BY 2`)).rows;
+                result.types=(await pool.query('SELECT DISTINCT record_type FROM activity_feed ORDER BY 1')).rows.map(row=>row.record_type);
             }
             return res.json(result);
         } catch(error) {

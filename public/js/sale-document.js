@@ -150,6 +150,43 @@ function buildSaleDocumentSignoff(people,screenToo) {
 	return signoff;
 }
 
+// Use a fresh print document for each tap, including after a cancelled mobile print dialog.
+async function printSaleDocument() {
+    const preview=window.open('','_blank');
+    if(!preview) { window.print(); return; }
+    const doc=preview.document;
+    doc.title=document.querySelector('.sale-print-title h1')?.textContent||'Sale document';
+    const page=doc.createElement('main');
+    page.id='sale-document';
+    page.className='sale-print-preview';
+    page.append(doc.importNode(document.querySelector('.sale-print-area'),true));
+    const back=doc.createElement('button');
+    back.type='button';
+    back.className='sale-print-back';
+    back.textContent='Back to sale';
+    back.onclick=()=>preview.close();
+    doc.body.append(back,page);
+    const styles=['app','theme','sale-documents'].map(name=>new Promise(resolve=>{
+        const link=doc.createElement('link');
+        link.rel='stylesheet';
+        link.href='/css/'+name+'.css';
+        link.onload=link.onerror=resolve;
+        doc.head.append(link);
+    }));
+    await Promise.all([...styles,...Array.from(page.querySelectorAll('img'),img=>img.decode().catch(()=>{}))]);
+    if(preview.closed)return;
+    const singlePage=!!document.querySelector('#sale-document .sale-doc-tabs .active');
+    preview.addEventListener('beforeprint',()=>{
+        if(singlePage){
+            page.style.zoom='1';
+            const available=270*96/25.4;
+            page.style.zoom=String(Math.min(1,available/page.scrollHeight));
+        }
+    });
+    preview.focus();
+    preview.print();
+}
+
 // Marks the Invoice or Receipt tab as the document being shown.
 function setSaleDocumentTab(name) {
 	document.querySelectorAll('#sale-document .sale-doc-tabs button').forEach(function(button) {
@@ -297,7 +334,9 @@ function openSalePaymentDialog() {
 		<div><button type="button" class="finance-cancel">Cancel</button><button type="submit">Save Payment</button></div>
 	</form>`;
 	document.body.appendChild(dialog);
-	dialog.querySelector('[name="payment_date"]').value=new Date().toISOString().slice(0,10);
+	// Today in Lagos (UTC+1); a payment cannot be dated after the day it is received.
+	const paymentDate=dialog.querySelector('[name="payment_date"]');
+	paymentDate.value=paymentDate.max=new Date(Date.now()+3600000).toISOString().slice(0,10);
 	dialog.querySelector('.finance-cancel').addEventListener('click',function() { dialog.close();dialog.remove(); });
 	dialog.querySelector('form').addEventListener('submit',async function(event) {
 		event.preventDefault();
@@ -438,7 +477,7 @@ async function loadSaleDocument() {
 		page.querySelector('#show-sale-invoice').addEventListener('click',showSaleInvoice);
 		page.querySelector('#show-sale-statement').addEventListener('click',showSaleStatement);
 		page.querySelector('#record-sale-payment').addEventListener('click',openSalePaymentDialog);
-		page.querySelector('#print-sale-document').addEventListener('click',function() { window.print(); });
+		page.querySelector('#print-sale-document').addEventListener('click',printSaleDocument);
 	}
 	showSaleInvoice();
     const existingNoteButton=page.querySelector('.open-delivery-note');if(existingNoteButton)existingNoteButton.hidden=!data.sale.has_delivery_note;

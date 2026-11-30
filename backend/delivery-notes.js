@@ -80,6 +80,7 @@ function registerDeliveryNotes(app, pool, requireRole) {
             to_char(s.sales_date,'YYYY-MM-DD') AS sales_date,
             (SELECT request_id FROM weighing_requests WHERE request_type='Sale' AND completed_record_id=s.sales_id LIMIT 1) AS request_id,
             CASE WHEN d.driver_signature IS NULL THEN 'Awaiting driver signature'
+                WHEN d.buyer_signature IS NULL AND d.returned_weighings IS NOT NULL THEN 'Returned: buyer must weigh and sign again'
                 WHEN d.buyer_signature IS NULL THEN 'Awaiting buyer weight and signature'
                 ELSE 'Awaiting Director approval' END AS delivery_status
             FROM delivery_notes d JOIN sales s USING(sales_id) JOIN customers c USING(customer_id) JOIN items i USING(item_id)
@@ -103,7 +104,7 @@ function registerDeliveryNotes(app, pool, requireRole) {
                 COALESCE(s.factory_quantity,s.quantity) AS factory_weight,s.quantity AS invoice_quantity,s.unit_price,s.invoice_number,
                 s.invoice_snapshot,c.name AS customer,i.name AS item,w.vehicle_number,w.scale_ticket,
                 d.representative_id,u.username AS representative,d.driver_name,d.driver_signature,d.driver_signed_at,
-                d.buyer_name,d.buyer_weight,d.buyer_signature,d.confirmed_at,d.approved_at,
+                d.buyer_name,d.buyer_weight,d.buyer_signature,d.confirmed_at,d.approved_at,d.returned_weighings,
                 (SELECT username FROM users WHERE user_id=d.confirmed_by) AS confirmed_by_name,
                 (SELECT username FROM users WHERE user_id=d.approved_by) AS approved_by_name,
                 d.evidence IS NOT NULL AS has_evidence,d.evidence_type,
@@ -209,10 +210,10 @@ function registerDeliveryNotes(app, pool, requireRole) {
                     .status(400)
                     .json({ err: 'Attach up to six weighing photos or PDF tickets, no larger than 6 MB each.' });
             return transact(req, res, async (client, row) => {
-                assigned(req, row);
                 // Factory-weight sales are invoiced on the factory weight at dispatch; there is no buyer weighing.
                 if (row.billing_basis !== 'Customer')
                     throw fail(409, 'This sale is paid by factory weight, so no buyer weighing is needed.');
+                assigned(req, row);
                 if (!row.driver_signature)
                     throw fail(409, 'The driver must sign collection before the buyer confirms delivery.');
                 if (row.buyer_signature)
@@ -242,16 +243,49 @@ function registerDeliveryNotes(app, pool, requireRole) {
                         'INSERT INTO delivery_note_evidence(sales_id,content,content_type,filename) VALUES($1,$2,$3,$4)',
                         [row.sales_id, files[index].buffer, types[index], files[index].originalname.slice(0, 150)]
                     );
-                row.buyer_weight = amount;
-                if (row.billing_basis === 'Customer' && amount === Number(row.factory_quantity))
-                    await finalise(client, row);
+                // The invoice is made only when the Director approves this weight, even when it matches the factory weight.
             });
         });
     });
+    // The page sends the weight the Director saw, so a weight changed since then is never approved or returned unseen.
+    const kg = value => Number(value).toLocaleString('en-NG') + ' kg';
+    const sameWeight = (req, row) => {
+        if (req.body.buyer_weight === undefined || Number(req.body.buyer_weight) === Number(row.buyer_weight)) return;
+        if (row.invoice_number)
+            throw fail(409, 'Already approved at ' + kg(row.buyer_weight) + '. Invoice ' + row.invoice_number + ' is available.');
+        throw fail(409, 'The buyer’s weight is now ' + kg(row.buyer_weight) + ' (it was ' + kg(req.body.buyer_weight) + '). Check it before you approve or return it.');
+    };
+    // The Director returns a wrong weight before any invoice exists. What was signed is kept; the buyer weighs and signs again.
+    app.post('/api/delivery-notes/:id/return', requireRole(['admin']), async (req, res) =>
+        transact(req, res, async (client, row) => {
+            const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+            if (!reason || reason.length > 300) throw fail(400, 'Enter the reason for returning this weight.');
+            if (row.billing_basis !== 'Customer') throw fail(409, 'This sale is invoiced using factory weight.');
+            if (row.invoice_number) throw fail(409, 'The invoice has already been generated, so this weight cannot be returned.');
+            if (!row.buyer_signature) throw fail(409, 'There is no signed buyer weight to return.');
+            sameWeight(req, row);
+            // Attached evidence stays on the note.
+            await client.query(
+                `INSERT INTO delivery_note_evidence(sales_id,content,content_type,filename)
+                 SELECT sales_id,evidence,evidence_type,COALESCE(evidence_name,'Weighing evidence') FROM delivery_notes WHERE sales_id=$1 AND evidence IS NOT NULL`,
+                [row.sales_id]
+            );
+            await client.query(
+                `UPDATE delivery_notes SET returned_weighings=jsonb_build_object('returns',COALESCE(returned_weighings->'returns','[]'::jsonb)||jsonb_build_array(jsonb_build_object(
+                    'buyer_name',buyer_name,'buyer_weight',buyer_weight,'buyer_signature',buyer_signature,'confirmed_at',confirmed_at,
+                    'confirmed_by_name',(SELECT username FROM users WHERE user_id=confirmed_by),'reason',$2::text,'returned_at',CURRENT_TIMESTAMP,
+                    'returned_by_name',(SELECT username FROM users WHERE user_id=$3::integer)))),
+                 buyer_name=NULL,buyer_weight=NULL,buyer_signature=NULL,evidence=NULL,evidence_type=NULL,evidence_name=NULL,confirmed_by=NULL,confirmed_at=NULL
+                 WHERE sales_id=$1`,
+                [row.sales_id, reason, req.session.user_id]
+            );
+        })
+    );
     app.post('/api/delivery-notes/:id/approve', requireRole(['admin']), async (req, res) =>
         transact(req, res, async (client, row) => {
             if (!row.buyer_signature) throw fail(409, 'Save the buyer’s signed weight first.');
             if (row.billing_basis !== 'Customer') throw fail(409, 'This sale is invoiced using factory weight.');
+            sameWeight(req, row);
             await finalise(client, row);
             await client.query(
                 'UPDATE delivery_notes SET approved_by=COALESCE(approved_by,$1),approved_at=COALESCE(approved_at,CURRENT_TIMESTAMP) WHERE sales_id=$2',

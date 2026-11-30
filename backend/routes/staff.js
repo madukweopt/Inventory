@@ -255,6 +255,8 @@ router.patch('/api/payroll/:id',requireRole(['admin']),async function(req,res) {
 		(paymentDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)||!Number.isFinite(Date.parse(paymentDate+'T00:00:00Z'))||new Date(paymentDate+'T00:00:00Z').toISOString().slice(0,10)!==paymentDate))) {
 		return res.status(400).json({ err: 'Check the payroll values and payment date' });
 	}
+	const {futurePayment,FUTURE_PAYMENT}=require('../record-rules');
+	if(futurePayment(paymentDate)) return res.status(400).json({ err: FUTURE_PAYMENT });
 	try {
 		// Paid salaries are locked so a saved payment cannot be changed or reopened by mistake.
 		// One transaction, so the payroll change and its Activity Log entry are saved together.
