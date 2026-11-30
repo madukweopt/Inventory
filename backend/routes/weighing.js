@@ -5,7 +5,7 @@ const {requireRole}=require('../auth');
 const {reopenProduction,snapshotInvoice}=require('../dependency-services');
 const {lockStock,protectStock,stockFloor}=require('../stock-safety');
 const {dateText,movementPart}=require('../production-movements');
-const {readInventoryQuantity}=require('../record-rules');
+const {readInventoryQuantity,futureAuthorisation}=require('../record-rules');
 const router=require('express').Router();
 
 // Handles GET /api/production requests.
@@ -51,7 +51,7 @@ router.post("/api/production",requireRole(['admin','manager']),async function(re
 			err: "Check your inputs and try again"
 		});
 	}
-	if(require('../record-rules').futureAuthorisation(production.production_date)) return res.status(400).json({ err:'Authorise for today or an earlier day. A future date cannot be authorised.' });
+	if(futureAuthorisation(production.production_date)) return res.status(400).json({ err:'Authorise for today or an earlier day. A future date cannot be authorised.' });
     if(!/^\d{2}:[0-5]\d$/.test(production.production_hours)||!/^\d{2}:[0-5]\d$/.test(production.down_time)) {
         return res.status(400).json({err:'Enter production hours and downtime as hours:minutes, for example 00:30 or 08:50'});
     }
@@ -278,6 +278,9 @@ router.patch('/api/weighing-requests/:id/complete',requireRole(['admin','storeke
             throw Object.assign(new Error(request.request_type==='Production'?'Enter a valid issue or receipt date on or after the production date.':
                 'Enter a valid date actually '+(request.request_type==='Purchase'?'received':'dispatched')+', on or after the authorisation date.'),{status:400});
         }
+        if(request.request_type==='Sale'&&futureAuthorisation(movementDate)) {
+            throw Object.assign(new Error('The dispatch date cannot be in the future.'),{status:400});
+        }
         if(req.body.kernel_test!==undefined&&request.request_type!=='Purchase') {
             throw Object.assign(new Error('Kernel sample tests can only accompany a kernel purchase receipt.'),{status:400});
         }
@@ -319,7 +322,7 @@ router.patch('/api/weighing-requests/:id/complete',requireRole(['admin','storeke
 			completedRecordId=sale.rows[0].sales_id;
             await snapshotInvoice(client,completedRecordId);
             await client.query(`INSERT INTO delivery_notes(sales_id,representative_id,driver_name,driver_signature,driver_signed_at,driver_recorded_by)
-                VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,$5)`,[completedRecordId,request.representative_id||request.created_by,driverName,driverSignature,req.session.user_id]);
+                VALUES($1,$2,$3,$4,CURRENT_TIMESTAMP,$5)`,[completedRecordId,request.billing_basis==='Customer'?(request.representative_id||request.created_by):null,driverName,driverSignature,req.session.user_id]);
 			await client.query(`INSERT INTO stock_counts
 				(count_date,item_id,received,issued,source_type,source_id,source_part,recorded_by)
 				VALUES ($1,$2,0,$3,'Sale',$4,'Issued',$5)`,

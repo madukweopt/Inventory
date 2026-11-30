@@ -298,6 +298,7 @@ function openPayrollPage() {
 			card.querySelector('.payroll-deduction').value=record.deduction;
 			card.querySelector('.payroll-status').value=record.payment_status;
 			card.querySelector('.payroll-date').value=record.payment_date||'';
+			card.querySelector('.payroll-date').max=new Date(Date.now()+3600000).toISOString().slice(0,10);
 			card.querySelector('.payroll-total').textContent='₦'+formatNumber(record.total_salary_cost);
             // Paid salaries are locked on the server; show them read-only.
             if(record.payment_status==='Paid') {

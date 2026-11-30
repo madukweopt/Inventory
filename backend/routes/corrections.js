@@ -133,6 +133,8 @@ router.patch("/api/correction_edit",requireRole(['admin']),async function(req,re
 			if(!validExpense(record)) {
 				return res.status(400).json({ err: "Check the expense date, category, description and amount. Record capital items in Assets and Start-up Costs." });
 			}
+			const {futurePayment,FUTURE_PAYMENT}=require('../record-rules');
+			if(futurePayment(record.expense_date)) return res.status(400).json({ err: FUTURE_PAYMENT });
 			if(await expenseFromPartnerPayment(record.expense_id)) {
 				return res.status(409).json({ err: "This expense comes from a payment to a partner. Correct it under Other Partners." });
 			}

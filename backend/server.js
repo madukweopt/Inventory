@@ -5,7 +5,7 @@
 require("dotenv").config();
 const express=require("express");
 const path=require("path");
-const {pool,refreshDatabaseAddress}=require('./db');
+const {pool}=require('./db');
 const {requireLogin,requireRole,requirePageLogin,requirePageRole}=require('./auth');
 const {publicDirectory,htmlDirectory,employeePhotosDirectory,companyLogosDirectory}=require('./uploads');
 const app=express();
@@ -41,6 +41,13 @@ app.use(function(req,res,next) {
 	if(isProduction) res.set('Strict-Transport-Security','max-age=15552000');
 	next();
 });
+
+// Let the browser paint the dashboard even while the remote session store is busy.
+app.use("/css",express.static(path.join(publicDirectory,"css")));
+app.use("/js",express.static(path.join(publicDirectory,"js")));
+app.use("/fonts",express.static(path.join(publicDirectory,"fonts")));
+app.get("/images/logo.png",(req,res)=>res.sendFile(path.join(publicDirectory,"images","logo.png")));
+app.use("/images/app",express.static(path.join(publicDirectory,"images","app")));
 
 const session=require('express-session');
 const pgSession=require('connect-pg-simple')(session);
@@ -83,9 +90,6 @@ app.use(async (req,res,next)=>{
 // Every successful save, edit or delete is written to the Activity Log (Data → Activity Log, Director only).
 require('./activity-log').registerActivityLog(app,pool,requireRole);
 
-app.use("/css",express.static(path.join(publicDirectory,"css")));
-app.use("/js",express.static(path.join(publicDirectory,"js")));
-app.use("/fonts",express.static(path.join(publicDirectory,"fonts")));
 app.use(
 	"/images/employees",
 	requireRole(['admin','manager']),
@@ -182,7 +186,7 @@ if(require.main===module) {
 		const server=app.listen(PORT,() => {
 			console.log(`Server running at http://localhost:${PORT}`);
 			// Opens two connections now, so the first page after a restart does not wait for them.
-			refreshDatabaseAddress().then(() => Promise.all([pool.query('SELECT 1'),pool.query('SELECT 1')])).catch(error => console.error("Database warm-up failed:",error.message));
+			Promise.all([pool.query('SELECT 1'),pool.query('SELECT 1')]).catch(error => console.error("Database warm-up failed:",error.message));
 		});
 		// When Railway replaces this version it asks it to stop. The server stops taking new requests, lets those in
 		// progress finish, closes its database connections and exits normally, so the stop is not reported as a crash.

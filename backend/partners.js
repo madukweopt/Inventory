@@ -282,6 +282,8 @@ function registerPartners(app, pool, requireRole) {
             async client => {
                 const date = day(req.body.payment_date),
                     amount = money(req.body.amount, 'the amount paid');
+                const { futurePayment, FUTURE_PAYMENT } = require('./record-rules');
+                if (futurePayment(date)) throw fail(400, FUTURE_PAYMENT);
                 const method = String(req.body.payment_method || '');
                 if (!METHODS.includes(method)) throw fail(400, 'Choose the payment method.');
                 const job = (

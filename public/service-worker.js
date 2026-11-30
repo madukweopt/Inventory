@@ -1,7 +1,7 @@
 // Background helper for the installed app. Pages always come from the server, so everyone sees live data and
 // updates arrive straight away; only when there is no network does it show the saved "You're offline" page.
 // It never stores pages or records. Change CACHE when the offline page changes, so phones take the new copy.
-const CACHE='somad-offline-v1';
+const CACHE='somad-offline-v2';
 const OFFLINE_FILES=['/offline.html','/css/offline.css','/images/app/icon-192.png'];
 
 self.addEventListener('install',event=>{

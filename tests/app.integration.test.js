@@ -364,11 +364,22 @@ test('salary history, employee status and payroll calculations work',async funct
 	assert.equal(history.body.length,2);
 	assert.equal(Number(history.body[0].new_salary),150000);
 
+	const beforePayroll=(await admin.get('/api/dashboard_period?date=2026-11-13').expect(200)).body;
+	assert.deepEqual(beforePayroll.month.payroll_missing.map(row=>[row.month,row.prepared]),[['2026-11',0]],'The dashboard says payroll is not prepared');
+	assert.equal(beforePayroll.day.payroll_missing.length,1);
 	const generated=await admin.post('/api/payroll/generate').send({ month: '2026-11' });
 	assert.ok([200,201].includes(generated.status),generated.text);
 	const payroll=await admin.get('/api/payroll?month=2026-11').expect(200);
 	assert.equal(payroll.body.length,1);
 	ids.payroll=payroll.body[0].payroll_id;
+	assert.deepEqual((await admin.get('/api/dashboard_period?date=2026-11-13').expect(200)).body.month.payroll_missing,[]);
+	assert.equal((await manager.get('/api/dashboard_period?date=2026-11-13').expect(200)).body.month.payroll_missing,undefined);
+	process.env.TEST_TODAY='2026-11-29';
+	try {
+		await admin.patch('/api/payroll/'+ids.payroll).send({bonus:0,deduction:0,payment_status:'Paid',payment_date:'2026-11-30'}).expect(400);
+		await admin.post('/api/expenses').send({expense_date:'2026-11-30',category:'Transport',description:'Dated tomorrow',amount_spent:100}).expect(400);
+		await admin.patch('/api/correction_edit').send({kind:'expenses',record:{expense_id:1,expense_date:'2026-11-30',category:'Transport',description:'Dated tomorrow',amount_spent:100}}).expect(400);
+	} finally { process.env.TEST_TODAY='2099-12-31'; }
 	const updated=await admin.patch('/api/payroll/'+ids.payroll).send({
 		bonus: 10000,deduction: 5000,payment_status: 'Paid',payment_date: '2026-11-30'
 	}).expect(200);
@@ -558,7 +569,10 @@ test('dashboard, customer history and supplier history return calculated data',a
 	const dashboard=await storekeeper.get('/api/dashboard?date=2026-11-13').expect(200);
 	assert.ok(dashboard.body.some(row => row.item==='PKO'));
 	await manager.get('/api/dashboard_period?date=2026-11-13').expect(200);
-	await storekeeper.get('/api/dashboard_period?date=2026-11-13').expect(403);
+	const summary=(await storekeeper.get('/api/dashboard_period?date=2026-11-13').expect(200)).body;
+    assert.ok(summary.day.sales&&summary.day.production);
+    assert.equal(summary.day.payroll_cost,undefined);
+    assert.equal(summary.day.profit,undefined);
 	const purchases=await manager.get('/api/customers-purchases?customerId='+ids.customer).expect(200);
 	assert.equal(purchases.body.length,1);
 	assert.equal(Number(purchases.body[0].total),400000);
@@ -802,14 +816,14 @@ test('Batch corrections update totals and stock, reject stale versions, and requ
     const values={version:batch.version,kernel_used:0,pko_produced:15,pkc_produced:0,sludge_produced:0};
     await manager.patch(url).send(values).expect(403);
     await admin.patch(url).send({...values,pkc_produced:5}).expect(400);
-    await admin.patch(url).send(values).expect(200);
+    await storekeeper.patch(url).send(values).expect(200);
     await admin.patch(url).send(values).expect(409);
     const total=(await applicationPool.query('SELECT pko_produced FROM production WHERE production_id=$1',[pending.batches.length? (await applicationPool.query('SELECT completed_record_id FROM weighing_requests WHERE request_id=$1',[request.body.request_id])).rows[0].completed_record_id:0])).rows[0];
     assert.equal(Number(total.pko_produced),15);
     await storekeeper.patch('/api/weighing-requests/'+request.body.request_id+'/finish').expect(response=>assert.equal(response.status,200,response.text));
-    await admin.delete(url).send({version:2}).expect(409);
+    await storekeeper.delete(url).send({version:2}).expect(409);
     await admin.patch('/api/weighing-requests/'+request.body.request_id+'/reopen').expect(200);
-    await admin.delete(url).send({version:2}).expect(200);
+    await storekeeper.delete(url).send({version:2}).expect(200);
     const reversed=(await applicationPool.query('SELECT * FROM production_batches WHERE batch_id=$1',[batch.batch_id])).rows[0];
     assert.equal(reversed.voided,true);assert.equal(Number(reversed.pko_produced),15);
 });
@@ -1195,8 +1209,8 @@ test('Digital delivery notes separate customer invoice weight from factory stock
     await manager.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Invalid'}).expect(400);
     await manager.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Customer',representative_id:ids.storekeeperUser}).expect(403);
     // The Director is never the accompanying representative, even when authorising the sale themselves.
-    await admin.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Factory',representative_id:ids.adminUser}).expect(400);
-    await admin.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Factory'}).expect(400);
+    await admin.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Customer',representative_id:ids.adminUser}).expect(400);
+    await admin.post('/api/sales').send({ordered_quantity:1000,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,billing_basis:'Factory'}).expect(201);
     assert.ok(!(await admin.get('/api/delivery-representatives').expect(200)).body.some(row=>row.role==='admin'));
     // A factory-weight sale is invoiced at dispatch and leaves Pending Weighing once the driver has signed.
     const dispatchedFactory=await authorise('Factory');
@@ -1249,12 +1263,33 @@ test('Digital delivery notes separate customer invoice weight from factory stock
     await admin.patch('/api/correction_edit').send({kind:'sales',record:{sales_id:id,sales_date:'2090-01-02',customer_id:ids.customer,item_id:item,quantity:900,unit_price:100}}).expect(409);
     await admin.delete('/api/correction_delete').send({kind:'sales',record:{sales_id:id}}).expect(409);
     const sale=(await storekeeper.get('/api/sales').expect(200)).body.find(row=>row.sales_id===id);assert.equal(Number(sale.factory_quantity),1000);assert.equal(Number(sale.quantity),985);
-    // Equal customer weights finalise once, without a discrepancy approval.
+    // A matching customer weight also waits for the Director; a wrong one is returned, kept, and entered again.
     const equal=await authorise('Customer');const same=(await storekeeper.patch('/api/weighing-requests/'+equal.request_id+'/complete').send({quantity:500,vehicle_number:'EQ-1',...driver}).expect(200)).body.record_id;
     await manager.post('/api/delivery-notes/'+same+'/buyer').field('buyer_name','Buyer').field('buyer_weight','500').field('signature',signature).field('representative_confirmed','true').expect(200);
     assert.equal((await manager.get('/api/delivery-notes/'+same).expect(200)).body.note.has_evidence,false);
     await manager.get('/api/delivery-notes/'+same+'/evidence').expect(404);
-    assert.equal(Number((await manager.get('/api/sales/'+same+'/invoice').expect(200)).body.sale.quantity),500);
+    const note2='/api/delivery-notes/'+same,weigh=amount=>manager.post(note2+'/buyer').field('buyer_name','Buyer').field('buyer_weight',String(amount)).field('signature',signature).field('representative_confirmed','true').attach('evidence',png,{filename:'ticket.png',contentType:'image/png'});
+    await manager.get('/api/sales/'+same+'/invoice').expect(409);
+    await manager.post(note2+'/return').send({reason:'Typed wrongly'}).expect(403);
+    await admin.post(note2+'/return').send({reason:' '}).expect(400);
+    await admin.post(note2+'/return').send({reason:'Scale read 480'}).expect(200);
+    await admin.post(note2+'/return').send({reason:'Again'}).expect(409);
+    await admin.post(note2+'/approve').send({}).expect(409);
+    await manager.get('/api/sales/'+same+'/invoice').expect(409);
+    assert.match((await manager.get('/api/delivery-notes/pending').expect(200)).body.find(row=>row.sales_id===same).delivery_status,/^Returned/);
+    await weigh(490).expect(200);
+    assert.match((await admin.post(note2+'/approve').send({buyer_weight:'500'}).expect(409)).body.err,/now 490 kg \(it was 500 kg\)/);
+    await admin.post(note2+'/return').send({reason:'Old page',buyer_weight:'500'}).expect(409);
+    await admin.post(note2+'/return').send({reason:'Still wrong'}).expect(200);
+    await weigh(480).expect(200);
+    const history=(await admin.get(note2).expect(200)).body.note;
+    assert.deepEqual(history.returned_weighings.returns.map(row=>[Number(row.buyer_weight),row.reason,row.buyer_signature===signature]),[[500,'Scale read 480',true],[490,'Still wrong',true]]);
+    assert.equal(history.evidence_files.length,2,'Evidence from a returned weighing stays on the note');
+    await admin.post(note2+'/approve').send({buyer_weight:history.buyer_weight}).expect(200);
+    assert.equal(Number((await manager.get('/api/sales/'+same+'/invoice').expect(200)).body.sale.quantity),480);
+    await admin.post(note2+'/return').send({reason:'Too late'}).expect(409);
+    assert.match((await admin.post(note2+'/approve').send({buyer_weight:'490'}).expect(409)).body.err,/^Already approved at 480 kg/);
+    assert.equal(Number((await applicationPool.query("SELECT issued FROM stock_counts WHERE source_type='Sale' AND source_id=$1",[equal.request_id])).rows[0].issued),500,'Factory stock is unchanged');
     // Factory-weight invoices remain based on dispatch even when the buyer weighs differently.
     const factory=await authorise('Factory');const fid=(await storekeeper.patch('/api/weighing-requests/'+factory.request_id+'/complete').send({quantity:500,vehicle_number:'FAC-1',...driver}).expect(200)).body.record_id;
     assert.equal(Number((await manager.get('/api/sales/'+fid+'/invoice').expect(200)).body.sale.quantity),500);
@@ -1281,7 +1316,15 @@ test('Payments, stock changes and expenses with the same submission key are save
     const saleId=(await storekeeper.patch('/api/weighing-requests/'+request.request_id+'/complete').send({quantity:10,vehicle_number:'KEY-1',...driver}).expect(200)).body.record_id;
     const paymentKey=crypto.randomUUID();
     const payment={payment_date:'2091-01-02',amount:100,payment_method:'Cash',submission_key:paymentKey};
-    const paid=(await manager.post('/api/sales/'+saleId+'/payments').send(payment).expect(201)).body;
+    // Money is dated on the day it was received: tomorrow, next month and non-dates are refused; today is accepted.
+    process.env.TEST_TODAY='2091-01-02';
+    try {
+        for(const payment_date of ['2091-01-03','2091-02-02','2091-02-02T00:00:00Z','tomorrow']) await manager.post('/api/sales/'+saleId+'/payments').send({...payment,payment_date}).expect(400);
+        await admin.post('/api/sales/'+saleId+'/payments').send({...payment,payment_date:'2091-02-02'}).expect(400);
+        assert.equal(Number((await applicationPool.query('SELECT count(*) FROM sale_payments WHERE sales_id=$1',[saleId])).rows[0].count),0);
+        await manager.post('/api/sales/'+saleId+'/payments').send(payment).expect(201);
+    } finally { process.env.TEST_TODAY='2099-12-31'; }
+    const paid=(await manager.post('/api/sales/'+saleId+'/payments').send(payment).expect(200)).body;
     const repeated=(await manager.post('/api/sales/'+saleId+'/payments').send(payment).expect(200)).body;
     assert.equal(repeated.payment_id,paid.payment_id);assert.equal(repeated.receipt_number,paid.receipt_number);
     await manager.post('/api/sales/'+saleId+'/payments').send({...payment,amount:150}).expect(409);
@@ -1386,6 +1429,9 @@ test('Other partners: capital jobs become assets, running payments become one ex
     assert.equal(Number((await assetFor(tank.job_id)).cost),500000);
     const expensesBefore=(await admin.get('/api/expenses').expect(200)).body.length;
     await manager.post('/api/partner-jobs/'+tank.job_id+'/payments').send({payment_date:'2094-01-03',amount:200000,payment_method:'Cash'}).expect(403);
+    process.env.TEST_TODAY='2094-01-02';
+    try { assert.match((await admin.post('/api/partner-jobs/'+tank.job_id+'/payments').send({payment_date:'2094-01-03',amount:200000,payment_method:'Cash'}).expect(400)).body.err,/future/); }
+    finally { process.env.TEST_TODAY='2099-12-31'; }
     await admin.post('/api/partner-jobs/'+tank.job_id+'/payments').send({payment_date:'2094-01-03',amount:600000,payment_method:'Cash'}).expect(400);
     await admin.post('/api/partner-jobs/'+tank.job_id+'/payments').send({payment_date:'2094-01-03',amount:200000,payment_method:'Cash'}).expect(201);
     assert.equal((await admin.get('/api/expenses').expect(200)).body.length,expensesBefore,'Capital payments are not running expenses');
@@ -1496,6 +1542,14 @@ test('Manual stock changes keep a Director-only history of creates, edits and de
     const history=(await admin.get('/api/stock-change-history').expect(200)).body.rows.filter(row=>row.count_id===created.count_id);
     assert.deepEqual(history.map(row=>row.action),['Deleted','Edited','Created'],'Newest first');
     const [deleted,edited,first]=history;
+    const feed=(await admin.get('/api/activity-log').query({type:'Stock change'}).expect(200)).body.rows
+        .filter(row=>row.record_id===String(created.count_id));
+    assert.deepEqual(feed.map(row=>row.effective_date),['2080-01-02','2080-01-02','2080-01-01']);
+    assert.equal(Number(feed[1].before_values.received),50);
+    assert.equal(Number(feed[1].after_values.received),40);
+    // Other entries say what they are about, from the linked record.
+    const sales=(await admin.get('/api/activity-log').query({type:'Sale'}).expect(200)).body.rows;
+    assert.ok(sales.some(row=>/ordered [\d,]+/.test(row.detail||'')),'A sale entry names its item and quantity');
     assert.equal(first.after_values.count_date,'2080-01-01');assert.equal(Number(first.after_values.received),50);assert.equal(first.after_values.adjustment_reason,'Count difference');
     assert.equal(first.after_item,'History trail item');assert.ok(first.changed_by);
     assert.equal(Number(edited.before_values.received),50);assert.equal(Number(edited.after_values.received),40);
@@ -1693,4 +1747,41 @@ test('a logout that cannot end the session reports the failure and the server ke
 test('logout destroys the authenticated session',async function() {
 	await manager.post('/api/logout').expect(200);
 	await manager.get('/api/current-user').expect(401);
+});
+
+test('dispatch dates and production correction history reflect the actual stock movement',async()=>{
+    const director=request.agent(app),keeper=request.agent(app);
+    await login(director,'admin_test','AdminPass123');
+    await login(keeper,'storekeeper_test','StorePass123');
+    const today=require('../backend/record-rules').lagosToday();
+    const tomorrow=new Date(Date.parse(today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+    const item=(await applicationPool.query("SELECT item_id FROM items WHERE name='PKO'")).rows[0].item_id;
+    const customer=(await applicationPool.query("INSERT INTO customers(name) VALUES('Dispatch date check') RETURNING customer_id")).rows[0].customer_id;
+    await director.post('/api/prices').send({item_id:item,unit_price:1250.75,effective_date:today}).expect(201);
+    const prices=(await director.get('/api/activity-log').query({type:'Price'}).expect(200)).body.rows;
+    assert.match(prices[0].detail,/₦1,250\.75/);
+    await director.post('/api/stock_counts').send({item_id:item,count_date:today,received:10,issued:0,adjustment_reason:'Count difference'}).expect(201);
+    const sale=(await director.post('/api/sales').send({item_id:item,customer_id:customer,sales_date:today,ordered_quantity:1}).expect(201)).body;
+    const dispatch='/api/weighing-requests/'+sale.request_id+'/complete';
+    const load={...driver,quantity:1,vehicle_number:'DATE'};
+    await keeper.patch(dispatch).send({...load,movement_date:tomorrow}).expect(400).expect(/future/);
+    const sold=(await keeper.patch(dispatch).send({...load,movement_date:today}).expect(200)).body;
+    await director.patch('/api/correction_edit').send({kind:'sales',record:{sales_id:sold.record_id,sales_date:tomorrow,
+        item_id:item,customer_id:customer,quantity:1,unit_price:1250.75,correction_reason:'Date check'}}).expect(400).expect(/future/);
+
+    const job=(await director.post('/api/production').send({production_date:today,production_hours:'01:00',down_time:'00:00'}).expect(201)).body;
+    const jobUrl='/api/weighing-requests/'+job.request_id;
+    await keeper.patch(jobUrl+'/complete').send({submission_key:crypto.randomUUID(),kernel_used:0,pko_produced:500,pkc_produced:0,sludge_produced:0}).expect(200);
+    const batch=(await applicationPool.query('SELECT batch_id,version FROM production_batches WHERE request_id=$1',[job.request_id])).rows[0];
+    const edit=jobUrl+'/batches/'+batch.batch_id;
+    const weights={kernel_used:0,pko_produced:450,pkc_produced:0,sludge_produced:0};
+    await keeper.patch(edit).send({...weights,version:batch.version}).expect(200);
+    await keeper.patch(edit).send({...weights,pko_produced:0.25,version:batch.version+1}).expect(200);
+    const feed=async()=>(await director.get('/api/activity-log').query({type:'Production entry'}).expect(200)).body.rows
+        .filter(row=>row.record_id===String(batch.batch_id));
+    assert.match((await feed())[0].detail,/0\.25 kg/);
+    await keeper.delete(edit).send({version:batch.version+2}).expect(200);
+    assert.deepEqual((await feed()).map(row=>row.production_weight_change.pko_produced),[
+        {before:0.25,after:0},{before:450,after:0.25},{before:500,after:450}
+    ]);
 });

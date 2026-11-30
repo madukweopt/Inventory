@@ -3,6 +3,8 @@
 (function () {
     const role = () => document.documentElement.dataset.userRole;
     const naira = value => '₦' + formatNumber(value);
+    // Today in Lagos (UTC+1); money cannot be dated after the day it is paid.
+    const lagosToday = () => new Date(Date.now() + 3600000).toISOString().slice(0, 10);
     const el = (tag, text, cls) => {
         const node = document.createElement(tag);
         if (text !== undefined) node.textContent = text;
@@ -93,6 +95,7 @@
             input.required = field.required !== false;
             if (field.value !== undefined && field.value !== null) input.value = field.value;
             if (field.disabled) input.disabled = true;
+            if (field.max) input.max = field.max;
             label.appendChild(input);
             if (field.help) label.appendChild(el('small', field.help));
             form.appendChild(label);
@@ -448,6 +451,7 @@
                     label: 'Payment date',
                     name: 'payment_date',
                     type: 'date',
+                    max: lagosToday(),
                     value: earlier.payment_date || new Date().toISOString().slice(0, 10)
                 },
                 {
@@ -892,6 +896,7 @@
                     label: 'Date paid',
                     name: 'expense_date',
                     type: 'date',
+                    max: lagosToday(),
                     value: cost?.expense_date || earlier.expense_date || new Date().toISOString().slice(0, 10)
                 },
                 {
@@ -965,6 +970,7 @@
                     label: 'Date paid',
                     name: 'expense_date',
                     type: 'date',
+                    max: lagosToday(),
                     value: expense?.expense_date || earlier.expense_date || new Date().toISOString().slice(0, 10)
                 },
                 {

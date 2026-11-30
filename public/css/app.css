@@ -4122,22 +4122,6 @@ tbody
 .stock-direction input[type=radio]{width:auto;margin:0}
 .stock-direction input[type=radio]:disabled+*,.stock-direction label:has(input:disabled){opacity:.45;cursor:not-allowed}
 .stock-direction small{width:100%}
-/* Stock Change History (Director only). */
-#stock-history .stock-history-filter{display:inline-flex;align-items:center;gap:8px;margin:0 0 12px;font-weight:700}
-#stock-history .stock-history-filter select{width:auto;margin:0}
-#stock-history .stock-history-list{display:grid;gap:10px}
-#stock-history .stock-history-item{display:grid;gap:4px;padding:10px 12px;border:1px solid #dde6e0;border-left:4px solid #1d6b34;border-radius:10px;background:#fff}
-#stock-history .stock-history-item.action-edited{border-left-color:#d08a12;background:#fffbf1}
-#stock-history .stock-history-item.action-deleted{border-left-color:#b42318;background:#fff6f5}
-#stock-history .stock-history-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
-#stock-history .stock-history-action{padding:2px 9px;border-radius:999px;background:#e3f6e8;color:#146c2e;font-size:12px;font-weight:800}
-#stock-history .action-edited .stock-history-action{background:#fdefd2;color:#8a5a12}
-#stock-history .action-deleted .stock-history-action{background:#fde4e4;color:#b42318}
-#stock-history .stock-history-when{color:#4f5d6b;font-size:12px}
-#stock-history .stock-history-before,#stock-history .stock-history-after{margin:0;font-size:13px;overflow-wrap:anywhere}
-#stock-history .stock-history-before{color:#6b4a3a}
-#stock-history .stock-history-note,#stock-history .stock-history-empty{color:#5d6b63;font-size:12px;margin:0}
-#stock-history #stock-history-more{justify-self:start;margin-top:10px}
 /* Ordered quantity on Pending Weighing sale cards. */
 .weighing-task-card .task-ordered{display:grid;gap:2px;margin-top:8px;padding:8px 12px;border:1px solid #cfe3d5;border-left:4px solid #008119;border-radius:10px;background:#f2faf4}
 .weighing-task-card .task-ordered small{color:#4f5d6b;font-size:12px;font-weight:700}

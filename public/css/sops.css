@@ -79,7 +79,6 @@
 @media(max-width:420px){.sop-actions,.sop-editor-actions{width:calc(100vw - 20px);gap:5px;padding:7px;border-radius:13px;bottom:calc(10px + env(safe-area-inset-bottom,0px))}.sop-actions a,.sop-actions button,.sop-editor-actions button{height:45px;min-height:45px;font-size:10px;padding:5px;gap:4px}.sop-actions .ui-icon{width:15px;height:15px;flex-basis:15px}}
 @media print{.sop-actions,.sop-editor-actions{display:none!important}.sops-page{padding-bottom:0}}
 @media(max-width:600px){.sop-actions a,.sop-actions button{flex-direction:column;height:56px;min-height:56px;gap:3px;font-size:11px}.sop-actions .ui-icon{width:17px;height:17px;flex-basis:17px}}
-.sops-body .notice-stack{bottom:calc(98px + env(safe-area-inset-bottom,0px))}
 /* Organisation chart: the nested list after its heading is drawn as a tree, top to bottom. */
 .sop-document #guide-organisation-chart+ul,.sop-document #guide-organisation-chart+ul ul{display:flex;justify-content:center;position:relative;margin:0;padding:0;list-style:none}
 .sop-document #guide-organisation-chart+ul{margin:8px 0 18px;overflow-x:auto}

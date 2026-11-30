@@ -103,6 +103,7 @@ const sludgeProduced=document.querySelector('#sludge-produced');
 const productionHours=document.querySelector("#production-hours");
 const downTime=document.querySelector("#down-time");
 const expenseDate=document.querySelector("#expense-date");
+if(expenseDate) expenseDate.max=new Date(Date.now()+3600000).toISOString().slice(0,10);
 const expenseCategory=document.querySelector("#expense-category");
 const expenseDescription=document.querySelector("#expense-description");
 const expenseAmount=document.querySelector("#expense-amount");
@@ -145,6 +146,15 @@ function limitInventoryDecimals(input) {
 
 limitInventoryDecimals(stockQuantity);
 
+function updateSalesRepresentative() {
+    const basis=document.getElementById('sales-billing-basis');
+    const representative=document.getElementById('sales-representative');
+    representative.disabled=basis.disabled||basis.value!=='Customer';
+    representative.closest('.field').hidden=representative.disabled;
+}
+document.getElementById('sales-billing-basis').addEventListener('change',updateSalesRepresentative);
+salesForm.addEventListener('reset',()=>queueMicrotask(updateSalesRepresentative));
+
 // Hides forms, pages and action buttons that the signed-in role cannot use.
 function applyFormPermissions(user) {
 	const role=user.role;
@@ -157,7 +167,6 @@ function applyFormPermissions(user) {
 	hideCard('#inventory-form',role!=='admin');
     hideCard('#consumable-usage-form',!['admin','storekeeper'].includes(role));
 	hideCard('#inventory-data',role==='manager');
-	hideCard('#stock-history',role!=='admin');
 	hideCard('#activity-log',role!=='admin');
 	hideCard('#price-guide',role!=='admin');
 	hideCard('#purchases-form',role==='storekeeper');
@@ -193,6 +202,7 @@ async function displaySelectedForm() {
 	await pageScriptsLoaded();
 	applyFormPermissions(user);
 	const forms=document.querySelectorAll(".card");
+	if(window.location.hash==='#stock-history') history.replaceState(null,'','#activity-log');
 	const formId=window.location.hash;
 	const isEditMode=new URLSearchParams(window.location.search).get('mode')==='edit';
 	if(formId==='#purchases-form'&&!isEditMode) {
@@ -201,14 +211,13 @@ async function displaySelectedForm() {
 	}
 	if(formId==='#sales-form'&&!isEditMode) {
         document.getElementById('sales-billing-basis').disabled=false;
-        document.getElementById('sales-representative').closest('.field').hidden=false;
-        document.getElementById('sales-representative').disabled=false;
         document.querySelector('label[for="sales-quantity"]').textContent='Quantity Issued (kg)';
         document.getElementById('sales-ordered-field').hidden=false;salesOrderedQuantity.required=true;
         // Only the Director agrees credit terms; anyone else's sale is due on its sale date.
         document.getElementById('sales-due-field').hidden=user.role!=='admin';
         if(user.role!=='admin') document.getElementById('sales-agreed-due-date').value='';
 		salesForm.reset();
+        updateSalesRepresentative();
 		sessionStorage.removeItem('editRecord');
 		sessionStorage.removeItem('editKind');
 		sessionStorage.removeItem('checksReturnUrl');
@@ -233,8 +242,6 @@ async function displaySelectedForm() {
 	selectedCard.classList.add("show");
 	if(formId==="#sales-data") {
 		loadSalesData();
-	} else if(formId==="#stock-history") {
-		if(window.loadStockHistory) window.loadStockHistory();
 	} else if(formId==="#activity-log") {
 		if(window.loadActivityLog) window.loadActivityLog();
 	} else if(formId==="#inventory-data") {
@@ -530,7 +537,7 @@ async function saveSale(event) {
 		item_id: productSold.value,
 		unit_price: unitPrice.value,
         billing_basis:document.getElementById('sales-billing-basis').value,
-        representative_id:document.getElementById('sales-representative').value,
+        representative_id:document.getElementById('sales-billing-basis').value==='Customer'?document.getElementById('sales-representative').value:null,
         ordered_quantity:salesOrderedQuantity?salesOrderedQuantity.value:'',
         agreed_due_date:document.getElementById('sales-agreed-due-date')?.value||''
 	};
@@ -558,6 +565,7 @@ async function saveSale(event) {
 		if(window.refreshPendingWeighingBadge) window.refreshPendingWeighingBadge();
 		sessionStorage.removeItem(retry.slot);
 		salesForm.reset();
+        updateSalesRepresentative();
 		salesPriceMessage.textContent='Select a sales date and product to load its price.';
 		if(window.openFormsMenu) window.openFormsMenu();
 		managerSalePrice.querySelector('strong').textContent='—';
@@ -730,7 +738,7 @@ function cancelReportForm(form) {
     card.classList.add('has-cancel-x');card.prepend(close);
 });
 // The Data pages get the same ✕: it returns to the page that was open before, with the Data list open in the menu.
-['inventory-data','stock-history','activity-log','purchases-data','sales-data','production-data','expenses-data'].forEach(id=>{
+['inventory-data','activity-log','purchases-data','sales-data','production-data','expenses-data'].forEach(id=>{
     const card=document.getElementById(id);
     if(!card) return;
     const close=document.createElement('button');

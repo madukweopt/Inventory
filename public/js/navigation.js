@@ -70,14 +70,13 @@ function applyRoleVisibility(user) {
 	hide('a[href$="#inventory-form"]',role!=='admin');
     hide('#consumable-usage-button',!['admin','storekeeper'].includes(role));
 	hide('a[href$="#inventory-data"]',role==='manager');
-	hide('a[href$="#stock-history"], a[href$="#activity-log"]',role!=='admin');
+	hide('a[href$="#activity-log"]',role!=='admin');
 	hide('a[href$="#purchases-form"], a[href$="#sales-form"], a[href$="#production-form"], a[href$="#expenses-form"]',role==='storekeeper');
 	hide('.first',role==='storekeeper');
 	hide('#employees-button',role==='storekeeper');
 	hide('#partners-button, #assets-button',role==='storekeeper');
 	hide('#manage-users-button',role!=='admin');
 	hide('#price-guide-button',role!=='admin');
-	hide('#production-panel, #sales-panel',role==='storekeeper');
 	hide('#profit-panel',role!=='admin');
 	hide('.dashboard-checks-wrap',role!=='admin');
 	if(switchAccountBtn) {
@@ -212,7 +211,7 @@ if(mainMenu&&submenuAndBtn) {
 	},{passive:false});
 }
 
-const submenuLinks=document.querySelectorAll(".submenu-one a, .submenu-two a, #customers-button, #suppliers-button, #partners-button, #assets-button, #employees-button, #company-details-button, #prices-button, #weighing-tasks-button, #price-guide-button");
+const submenuLinks=document.querySelectorAll(".submenu-one a, .submenu-two a, #customers-button, #suppliers-button, #partners-button, #assets-button, #employees-button, #company-details-button, #prices-button, #weighing-tasks-button, #price-guide-button, #consumable-usage-button");
 // Processes each entry in the collection.
 submenuLinks.forEach(function(link) {
 	// Handles click events from link.

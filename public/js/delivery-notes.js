@@ -120,7 +120,7 @@
         title.prepend(AppUI.icon(iconName));
         return title;
     }
-    function submit(form, label, action) {
+    function submit(form, label, action, saved = 'Delivery note saved.') {
         const button = el('button', label, 'delivery-primary');
         button.prepend(AppUI.icon('confirm'));
         button.type = 'submit';
@@ -133,8 +133,10 @@
                 await action();
                 await window.loadDeliveryNote();
                 if (window.refreshPendingWeighingBadge) window.refreshPendingWeighingBadge();
-                appNotify('Delivery note saved.');
+                if (saved) appNotify(saved);
             } catch (error) {
+                // The note changed since it was opened: show the new details at once, with the reason.
+                if (error.status === 409 && form.dataset.decision) await window.loadDeliveryNote();
                 message(error.message);
             } finally {
                 button.disabled = false;
@@ -147,10 +149,13 @@
             ...(multipart ? { body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
         });
         const data = await response.json();
-        if (!response.ok) throw Error(data.err || 'Could not save delivery note.');
+        if (!response.ok) throw Object.assign(Error(data.err || 'Could not save delivery note.'), { status: response.status });
         return data;
     }
+    let loads = 0;
     window.loadDeliveryNote = async () => {
+        // Only the newest load draws the note, so two loads at once cannot show it twice.
+        const load = ++loads;
         const page = document.getElementById('delivery-note');
         if (!page) return;
         const id = new URLSearchParams(location.search).get('saleId');
@@ -167,6 +172,7 @@
         try {
             const response = await fetch('/api/delivery-notes/' + encodeURIComponent(id));
             const data = await response.json();
+            if (load !== loads) return;
             if (!response.ok) throw Error(data.err);
             const n = data.note;
             const number = 'DN-' + String(n.sales_date).slice(0, 4) + '-' + String(n.sales_id).padStart(6, '0');
@@ -195,7 +201,7 @@
                 ['Vehicle number', n.vehicle_number || 'Not recorded'],
                 ['Factory scale ticket', n.scale_ticket || 'Not recorded'],
                 ['Payment weight', n.billing_basis === 'Customer' ? 'Customer’s agreed weight' : 'Factory weight'],
-                ['Accompanying representative', n.representative || 'Director to assign']
+                ...(n.billing_basis === 'Customer' ? [['Accompanying representative', n.representative || 'Director to assign']] : [])
             ];
             // A factory-weight sale is paid on the factory weight, so the buyer's weighing only appears for customer-weight sales
             // (or an older factory-weight note where a buyer weight was already saved).
@@ -260,12 +266,32 @@
                 doc.appendChild(
                     el(
                         'p',
-                        'Weight difference approved by the Director' +
+                        'Buyer’s weight approved by the Director' +
                             (n.approved_by_name ? ' (' + n.approved_by_name + ')' : '') +
                             ' · ' +
                             new Date(n.approved_at).toLocaleString()
                     )
                 );
+            for (const returned of n.returned_weighings?.returns || []) {
+                const section = el('section', undefined, 'delivery-correction');
+                section.append(
+                    el('h3', 'Buyer’s weight returned'),
+                    el(
+                        'p',
+                        formatNumber(returned.buyer_weight) + ' kg signed by ' + returned.buyer_name + ' · ' + new Date(returned.confirmed_at).toLocaleString()
+                    ),
+                    el(
+                        'p',
+                        'Returned ' + new Date(returned.returned_at).toLocaleString() +
+                            (returned.returned_by_name ? ' · by ' + returned.returned_by_name : '') + ' · Reason: ' + returned.reason
+                    )
+                );
+                const image = el('img');
+                image.src = returned.buyer_signature;
+                image.alt = 'Returned buyer signature';
+                section.appendChild(image);
+                doc.appendChild(section);
+            }
             // Director corrections after signing are listed so the change from what the driver signed is visible.
             const fieldLabels = {
                 sales_date: 'Dispatch date',
@@ -335,8 +361,10 @@
                 n.invoice_number
                     ? 'Invoice ' + n.invoice_number + ' is available.'
                     : pendingApproval
-                      ? 'Buyer weighing saved. Awaiting Director approval of the weight difference.'
-                      : 'Invoice will be issued after the buyer’s weighing is confirmed.'
+                      ? 'Buyer weighing saved. Awaiting Director approval of the buyer’s weight.'
+                      : n.returned_weighings
+                        ? 'The Director returned the buyer’s weight. The buyer must weigh and sign again; there is no invoice yet.'
+                        : 'Invoice will be issued after the Director approves the buyer’s weight.'
             );
             if (n.invoice_number) {
                 const invoice = el('button', 'Open Invoice', 'delivery-secondary');
@@ -402,6 +430,7 @@
             }
             if (pendingApproval && data.can_approve) {
                 const form = el('form', undefined, 'delivery-form');
+                form.dataset.decision = n.buyer_weight;
                 form.append(
                     heading('Director approval', 'check'),
                     el(
@@ -416,19 +445,63 @@
                 confirm.append(
                     check,
                     document.createTextNode(
-                        'I reviewed the weight difference and any attached evidence and approve this invoice weight.'
+                        'I reviewed the buyer’s weight, any difference and any attached evidence and approve this invoice weight.'
                     )
                 );
                 form.appendChild(confirm);
                 submit(form, 'Approve Weight and Generate Invoice', () =>
-                    post('/api/delivery-notes/' + id + '/approve', {})
+                    post('/api/delivery-notes/' + id + '/approve', { buyer_weight: n.buyer_weight })
                 );
                 controls.appendChild(form);
+                const back = el('form', undefined, 'delivery-form');
+                back.classList.add('delivery-return');
+                back.dataset.decision = n.buyer_weight;
+                back.append(
+                    heading('Return a wrong weight', 'warning'),
+                    el(
+                        'p',
+                        'If the weight is wrong, return it. The buyer weighs and signs again. The returned weight and signature are kept on this note, and there is no invoice until you approve the new weight.'
+                    )
+                );
+                const reason = input(back, 'Reason for returning', 'text', 'reason', 'pen');
+                reason.maxLength = 300;
+                submit(back, 'Return for Correction', () =>
+                    post('/api/delivery-notes/' + id + '/return', { reason: reason.value, buyer_weight: n.buyer_weight }),
+                    '' // The note's own message already says it was returned.
+                );
+                controls.appendChild(back);
             }
         } catch (error) {
-            message(error.message || 'Could not load delivery note.');
+            if (load === loads) message(error.message || 'Could not load delivery note.');
         }
     };
+    // A note awaiting approval keeps itself up to date: a new weight, a return or an approval made on another
+    // device shows here within seconds and when coming back to the page, with no refresh needed.
+    let checking = false;
+    async function updateOpenNote() {
+        const open = document.querySelector('#delivery-note-controls form[data-decision]');
+        if (checking || document.hidden || location.hash !== '#delivery-note' || !open) return;
+        const id = new URLSearchParams(location.search).get('saleId');
+        checking = true;
+        try {
+            const response = await fetch('/api/delivery-notes/' + encodeURIComponent(id));
+            if (!response.ok) return;
+            const { note } = await response.json();
+            if (!open.isConnected || open.querySelector('button:disabled')) return;
+            if (!note.invoice_number && note.buyer_signature && Number(note.buyer_weight) === Number(open.dataset.decision)) return;
+            await window.loadDeliveryNote();
+            if (note.invoice_number)
+                message('Already approved at ' + formatNumber(note.buyer_weight) + ' kg. Invoice ' + note.invoice_number + ' is available.');
+            else if (note.buyer_signature)
+                message('The buyer’s weight is now ' + formatNumber(note.buyer_weight) + ' kg. Check it before you approve or return it.');
+            if (window.refreshPendingWeighingBadge) window.refreshPendingWeighingBadge();
+        } catch (error) {
+        } finally {
+            checking = false;
+        }
+    }
+    document.addEventListener('visibilitychange', updateOpenNote);
+    setInterval(updateOpenNote, 5000);
     (async () => {
         const user = await window.currentUserPromise;
         if (!user) return;

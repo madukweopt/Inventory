@@ -39,10 +39,14 @@ module.exports=function(app,pool,requireRole) {
                     WHERE source_type='Production' AND source_id=$3 AND source_part=$4`,[index===0?0:deltas[index],index===0?deltas[index]:0,request.request_id,movementPart(part,batch.movement_date||request.request_date,request.request_date)]);
             }
             await protectStock(client,before);
+            // The activity logger inserts this snapshot in the same transaction as the stock change.
+            res.locals.productionWeightChange=Object.fromEntries(keys.map((key,index)=>[
+                key,{before:Number(batch[key]),after:reverse?0:values[index]}
+            ]));
             await client.query('COMMIT');return res.json({message:reverse?'Production entry reversed; daily totals and stock updated':'Production entry corrected; daily totals and stock updated'});
         } catch(error) {await client.query('ROLLBACK');return res.status(error.status||500).json({err:error.status?error.message:'Could not correct this batch'});}
         finally {client.release();}
     }
-    app.patch('/api/weighing-requests/:id/batches/:batchId',requireRole(['admin']),(req,res)=>correct(req,res,false));
-    app.delete('/api/weighing-requests/:id/batches/:batchId',requireRole(['admin']),(req,res)=>correct(req,res,true));
+    app.patch('/api/weighing-requests/:id/batches/:batchId',requireRole(['admin','storekeeper']),(req,res)=>correct(req,res,false));
+    app.delete('/api/weighing-requests/:id/batches/:batchId',requireRole(['admin','storekeeper']),(req,res)=>correct(req,res,true));
 };
